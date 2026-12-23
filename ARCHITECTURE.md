@@ -9,38 +9,50 @@ flowchart LR
   Agent --> Rules[lib/parse.js: rules]
   Rules -- "unsure, masked text" --> Model[lib/llm.js: AI model]
   Agent --> Replies[lib/replies.js: fixed sentences]
-  Agent --> Outbox[(writes table)]
+  Agent --> Outbox[lib/writes.js: outbox table]
   Outbox -- "retries, same key" --> Client[lib/tms.js]
   Client --> TMS
   Desk[Ops console] <--> Ops[lib/ops.js] --> Agent
+  Ops --> Outbox
 ```
 
-Node.js without a framework, Postgres, and plain HTML pages. `lib/app.js` is one request handler: Vercel runs it through `api/index.js`, and `server.js` runs it locally.
+Node.js without a framework, Postgres, and plain HTML pages. `lib/app.js` is one request handler: Vercel runs it through `api/index.js`, and `dev-server.js` runs it locally.
 
 ## One customer message, step by step
 
-1. **Lock.** `withLock` lets one message per conversation through at a time, using a row in Postgres, so it also works across servers. The lock expires after 150 seconds if a server dies.
-2. **Read.** `parse()` finds language, day, slot, address and intent with rules. It returns `sure: false` when it is guessing, for example when two days are mentioned.
-3. **Ask the model, only if unsure.** `classify()` sends masked text and gets back labels, a date and a slot. Code checks each field. Free plans limit each model separately per day, so `LLM_MODEL` is a list and the next one is tried when one fails. If all fail, the rules' best guess is used.
-4. **Safety first.** STOP is handled before anything else. If a person from the desk owns the chat, the agent stays quiet.
-5. **Draft.** What the customer asked for is merged into `draft`. Days are checked against the TMS rules, and pincodes against the pincode endpoint.
-6. **Confirm.** When nothing is missing, the whole draft is repeated back. Nothing has been written yet.
-7. **Write.** On a yes, `execute()` sends each change through the outbox, then tells the customer it is done.
+1. **Save.** The message is stored before anything else, so it is never lost.
+2. **Lock.** `withLock` lets one message per conversation through at a time, using a row in Postgres, so it also works across servers. The lock expires after 200 seconds if a server dies, and a server only releases its own lock.
+3. **Read.** `parse()` finds language, day, slot, address and intent with rules. It returns `sure: false` when it is guessing: two days in one message, an "if", or several words it does not know.
+4. **Ask the model, only if unsure.** `classify()` sends masked text and gets back labels, a date and a slot. Code checks each field, and if the rules also found a day, the rules' day is used. `LLM_MODEL` is a list: if one model refuses, the next is asked, for 12 seconds in total. If all fail, the rules' best guess is used.
+5. **Safety first.** STOP is handled before anything else. If a person from the desk owns the chat, the agent stays quiet.
+6. **Draft.** What the customer asked for is merged into `draft`. Days are checked against the TMS rules, and pincodes against the pincode endpoint. If the brand does not allow the agent to do this, the chat goes to the desk.
+7. **Confirm.** When nothing is missing, the whole draft is repeated back. Nothing has been written yet.
+8. **Write.** On a yes, `decide()` saves each change and sends it. `announce()` then tells the customer what really happened: done, waiting, or refused.
+
+If the server dies between 1 and 8, the customer's message is waiting without an answer. After 5 minutes the chat goes to the desk.
 
 ## Writing exactly once
 
-The TMS sometimes saves a write and loses the reply. Tests on the sandbox also showed that reusing an idempotency key with *different* data returns 200 and silently ignores the new data.
+The TMS sometimes saves a write and loses the reply. Tests on the sandbox also showed that a repeated idempotency key returns the **first** answer again, even if the shipment has changed since, and ignores new data.
 
-- Each decision gets a row in `writes`, saved **before** the call. Its id is the idempotency key.
+- Each decision gets a row in `writes`, saved **before** the call. Its id is the idempotency key. If one yes means two changes, both rows are saved in one statement.
 - Retries of that decision reuse the key, so the TMS applies it once.
 - A new decision gets a new row and a new key, so a real change is never swallowed. This is why the key is not a hash of the day and slot: Friday → Saturday → Friday would reuse the first key and stay on Saturday.
-- If the shipment already shows what we want, nothing is sent.
-- A 200 is not trusted on its own. The returned shipment must match what we asked for.
-- If retries run out, the row stays `pending`, the customer is told, and `/api/tick` finishes it later with the same key.
+- A new decision cancels an older one that is still waiting. If the desk books Friday while Thursday is stuck, Thursday is never sent.
+- After any retry we read the shipment itself, because the answer may be the old one. It must match what we asked for.
+- If our copy already shows the wanted result, we read the shipment once to be sure, and then send nothing.
+- If the TMS refuses an address, the day saved with it is not booked. Otherwise the courier would go to the old address.
+- If retries run out, the row stays `pending`, the customer is told, and `/api/tick` sends it again with the same key and tells the customer the result.
 
 ## Rate limit
 
-30 calls a minute per key. The budget is a row in Postgres because several server instances share it: 8 calls at once, then one every 2.7 seconds, which stays under 30 in any minute. On a 429 every instance waits for `Retry-After`. A background run reads at most 5 pages, to leave room for live chats.
+30 calls a minute per key. The budget is a row in Postgres because several server instances share it: 8 calls at once, then one every 2.7 seconds. 8 + 60 ÷ 2.7 = 30, so no minute goes over. On a 429 every instance waits for `Retry-After`. Reading the feed and first messages only use calls while at least half of the burst is free, so a customer who is chatting does not queue behind them.
+
+## Background work
+
+`/api/tick` runs one at a time: hand quiet chats to the desk, send reminders, read the feed, contact new failures, finish waiting writes. Each step has its own time limit.
+
+New failures join the end of the feed, so the last page is read on every run. Three more pages are walked each time to catch anything missed. We compare NDR ids and not AWBs, because a second failed attempt is a new NDR for the same parcel.
 
 ## Conversation states
 
@@ -50,24 +62,29 @@ The TMS sometimes saves a write and loses the reply. Tests on the sandbox also s
 
 | Rule | Where it is enforced |
 |---|---|
-| No promises of money | `replies.js` holds every sentence. The model's output is never shown. |
-| No personal data to the model | `maskedMessage()` in `llm.js`; addresses are read only by `parse.js` |
-| No personal data in logs | `log()` masks text fields, and we log ids and codes, not messages |
-| STOP is final | `send()` is the only way out, and refuses opted-out customers, desk included |
+| No promises of money | The agent only sends sentences from `replies.js`; the model's output is never shown. Desk staff type freely, but a message about money needs a second click and is recorded with their name. |
+| No personal data to the model | `maskedMessage()` in `llm.js` is an allow-list: only words in `words.js` and our own word lists are sent. Everything else becomes `[WORD]`, numbers become `[NUMBER]`. |
+| No personal data in logs | We log ids and codes, not messages, and `log()` masks phones, pincodes, emails and keys in error text |
+| STOP is final | `send()` refuses opted-out customers, desk included. If the TMS refuses the opt-out, we still stay silent and the desk is told. |
 | TMS keys stay private | Never returned by an endpoint. Stored unencrypted in the database: fine for a sandbox, encrypt for production. |
+| No flooding or guessing | 40 messages a minute per chat, 10 demo chats an hour per visitor, 10 wrong passwords in 10 minutes |
 
-Names, phones and addresses are stored in our own database, because the desk needs them.
+**What masking cannot catch:** a name that is also an ordinary word, such as Asha meaning hope, if it is in our list and is not the customer's own name.
 
-**Opt-out scope.** In the pilot, STOP covers the phone number. In test runs through `/api/eval` it covers only that shipment, because every NDR created in the sandbox has the same phone number and one STOP would silence all later tests.
+Names, phones and addresses are stored in our own database, because the desk needs them. The timeline shows address changes for the same reason.
 
-## Costs
+**Opt-out scope.** In the pilot, STOP covers the phone number and every other open chat on it. In demo and test chats it covers only that shipment, because every NDR created in the sandbox has the same phone number and one STOP would silence everyone else's demo.
+
+## Cost
 
 `withCost()` in `lib/ops.js` = opening messages and reminders × WhatsApp fee, plus AI tokens × price, divided by rescues. The prices (₹0.15 per message, $0.10 and $0.50 per million tokens, ₹90 to the dollar) are **assumptions** to be replaced with real invoices through env variables. Desk salaries and hosting are not included.
 
 ## Known limits
 
 - The chat link works for anyone who has it. The id is random, but a real channel would check the phone.
-- One shared console password. No rate limit on wrong guesses.
+- One shared console password, and people type their own name.
+- "If it rains, Saturday, otherwise tomorrow" needs the model. With rules only, the customer has to correct the day at the confirm step.
+- The database schema is created on start. A new column needs an `alter table` line in `lib/db.js`; there is no migration tool.
 - Other languages get English.
 - An address with no commas and no familiar words may be split in the wrong place. The confirm step shows it to the customer.
 - With no address on file for a city we do not know, the city stays the one from the shipment.

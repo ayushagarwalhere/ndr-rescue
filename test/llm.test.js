@@ -44,6 +44,17 @@ test('a model that is down, talks nonsense or invents values changes nothing by 
   assert.deepEqual(toParsed({ intents: null, date: '2026-99-99', slot: 'x' }), { sure: true });
 }));
 
+test('when the rules and the model read different days, the rules win; a day only the rules saw is dropped', () => withModel(async () => {
+  const c = await begin('CUSTOMER_NOT_REACHABLE'), n = [1, 2].find((x) => istDay(Date.now(), x) === day), other = istDay(Date.now(), 3);
+  answer = { intents: ['want'], date: other, slot: 'evening', language: 'en' };
+  await receive(c.id, `If my brother is around then ${[, 'tomorrow', 'day after tomorrow'][n]} evening`);
+  assert.equal((await detail(c.id)).draft.date, day);
+  const d = await begin('CUSTOMER_NOT_REACHABLE');
+  answer = { intents: [], date: null, slot: null, language: 'en' };
+  await receive(d.id, 'your guy came today morning when I was out');
+  assert.equal((await detail(d.id)).draft.date, undefined);
+}));
+
 test('when one model is over its limit the next one answers', () => withModel(async () => {
   const c = await begin('CUSTOMER_REFUSED');
   answer = (body) => (body.includes('"first"') ? 'down' : { intents: ['return'], language: 'en' });

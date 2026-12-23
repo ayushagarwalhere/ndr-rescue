@@ -20,7 +20,9 @@ The courier's system is the **TMS** (transport management system). We talk to it
 | `lib/parse.js` | Understand a customer's message with rules |
 | `lib/llm.js` | Ask an AI model when the rules are unsure |
 | `lib/replies.js` | Every sentence we can say, in four languages |
+| `lib/words.js` | Everyday words that are safe to show the AI model |
 | `lib/agent.js` | Decide what to do next in a conversation |
+| `lib/writes.js` | Save each change, send it to the TMS once, keep it if the TMS is down |
 | `lib/jobs.js` | Background work: new failures, reminders, unfinished writes |
 | `lib/ops.js` | What the desk can see and do |
 | `lib/app.js` | Match web addresses to the functions above |
@@ -33,9 +35,10 @@ The docs are short, so we sent it requests and watched. Each finding changed the
 
 | Finding | What it changed |
 |---|---|
-| Same idempotency key with new data: it answers "200 OK" and ignores the new data | One key per decision, and we compare the answer with what we asked for |
+| Same idempotency key again: it sends back its **first** answer, even if the parcel has changed since, and ignores new data | One key per decision. After a retry we read the parcel itself |
+| New failures appear on the last page of the list | We read the last page every time |
 | It accepts a re-attempt after a return was confirmed | We block that and send it to the desk |
-| Every test NDR made in the sandbox has the same phone number | STOP covers the phone in the pilot, but only the shipment in test runs |
+| Every test NDR made in the sandbox has the same phone number | STOP covers the phone in the pilot, but only the shipment in demo and test chats |
 | Switching to online payment does not close the NDR | After payment or an address fix, we still ask for a day |
 | 429 means "too many calls" and says how many seconds to wait | We wait exactly that long |
 
@@ -52,15 +55,21 @@ The docs are short, so we sent it requests and watched. Each finding changed the
 **Chose:** `LLM_MODEL` holds several names. If one refuses, the next is asked. If all refuse, the rules' best guess goes to the confirm step, where the customer can correct it.
 **Turned down:** paying for a bigger plan.
 
+### D1c. The model decides what they mean, our code decides which day
+**The problem:** with the model on, "parso" (the day after tomorrow) sometimes came back as three days ahead.
+**Chose:** if both the rules and the model find a day, the rules' day is used. If the model says no day was asked for, the rules' day is dropped: "your guy came today when I was out" is not a request for today.
+**Why:** counting days is exact work, which code does well. Meaning is what the model is good at.
+
 ### D2. The AI model never writes to the customer
 **Chose:** replies are fixed sentences in `replies.js`. The model only returns labels such as "wants delivery" with a date.
-**Why:** last year a discount offer cost Dellivery money. If a model writes the replies, somebody will eventually trick it into promising a refund. If it cannot write replies, that cannot happen.
+**Why:** last year someone at the desk offered 10% off, and it cost Dellivery money. A person did that, so the desk also gets a warning when a message mentions money. If a model writes the replies, somebody will eventually trick it into promising a refund. If it cannot write replies, that cannot happen.
 **The price:** replies sound less natural, and each new language needs its own sentences.
 
 ### D3. Addresses are never sent to the model
-**Chose:** our own code reads addresses. Names, phones, pincodes and addresses are replaced with words like `[PHONE]` before any AI call.
+**Chose:** our own code reads addresses. Before any AI call, every word we do not know becomes `[WORD]` and every long number becomes `[NUMBER]`. Only everyday words from our own lists go out.
 **Why:** Legal said so twice.
-**The price:** the address reader is the most complicated part of the code.
+**What we did first, and why it was wrong:** we hid only the parts we recognised as private. A reviewer wrote "give it to my neighbour Ramesh Verma" and the name went straight through, because we did not know it was a name. Listing what is *allowed* is safer than listing what is *forbidden*: something new is hidden by default.
+**The price:** the model sees less. It still got 24 of 24 on our hardest set.
 
 ### D4. Nothing is written until the customer says yes
 **Why:** a wrong day wastes a courier trip. Repeating it back catches our mistakes too: if we misread "parso", the customer sees the date and corrects it.
@@ -102,13 +111,34 @@ The docs are short, so we sent it requests and watched. Each finding changed the
 ### D13. We test the result, not the words
 **Chose:** the eval plays each conversation and then looks at the shipment in the TMS.
 **Why:** an agent can say "Done!" and have written nothing. Only the TMS shows what the courier will do.
-**Being honest about it:** the 300 samples repeat a few patterns, so 300 out of 300 means less than it sounds. We wrote 44 harder ones, and used them to fix bugs, so they are not a blind test either. Then we wrote 24 more after the code was done. Rules alone scored 15. That low number was the most useful one: it showed real bugs (house number "14/2" read as 14 February, "maybe 2" read as 2 May, "take me off this list" not treated as STOP). After fixes: 20 with rules, 24 with the model.
+**Being honest about it:** the 300 samples repeat a few patterns, so 300 out of 300 means less than it sounds. We wrote 44 harder ones, and used them to fix bugs, so they are not a blind test either. Then we wrote 24 more after the code was done. Rules alone scored 15. That low number was the most useful one: it showed real bugs (house number "14/2" read as 14 February, "maybe 2" read as 2 May). Now: 18 with rules, 24 with the model.
+
+**The test itself had a hole.** A reviewer removed the "is this correct?" step completely, and the eval still said 300 of 300, because it only looked at the end result. Now it also fails if anything is written before the customer was asked, if a message gets no reply, or if the reply is in the wrong script. It always plays on a Tuesday, so the score does not change with the day of the week, and CI fails when a score drops.
 
 ### D14. "Rescued" means agreed, not delivered
 The sandbox never says if a parcel was delivered. We count a rescue when the customer agreed and the TMS accepted. Real success needs courier data.
 
 ### D15. No voice calls
 It is a bonus, costs money for each call, and a weak version would look bad. The time went into not booking twice.
+
+### D16. A new decision cancels the one still waiting
+**The problem:** the TMS is down, so "Thursday" is waiting. The desk books Friday. Later the TMS comes back and our retry books Thursday again.
+**Chose:** each new decision first cancels older waiting ones that it replaces. A return cancels a waiting delivery, and the other way round.
+
+### D17. The customer hears what really happened
+**The problem:** if the TMS refused a booking on a retry, or the desk booked something, the customer was told nothing or the wrong thing.
+**Chose:** one function, `announce()`, sends the result in all three cases: after a yes, after a retry and after a desk booking.
+
+### D18. One person per chat at the desk
+**Chose:** if Ritu has a chat, Fatima cannot reply until she presses "Take over". When a chat is given back, the agent answers what the customer wrote in the meantime.
+**Why:** two people answering one customer is worse than one more click.
+
+### D19. When unsure about STOP
+"Stop" together with a delivery request ("don't text before 10, come tomorrow") is not an opt-out: we carry on and repeat how to stop. "Stop, first tell me who you are" is treated as STOP. Being wrong that way only costs us one parcel; being wrong the other way breaks a promise.
+
+### D20. A chat waiting for an answer goes to the top
+**Chose:** the console sorts by how long the *customer* has waited, not by the newest chat.
+**Why:** the desk's job is to find the person nobody has answered.
 
 ## 5. What was built, in order
 
@@ -121,8 +151,24 @@ It is a bonus, costs money for each call, and a weak version would look bad. The
 7. Tests with a stand-in AI model that prove no personal data is sent to it.
 8. Connected a free Groq model, wrote the 24 new messages, fixed what they showed.
 
-## 6. Still to do
+9. Asked five reviewers (AI agents, each with one job) to score the project and try to break it. See below.
+
+## 6. What the reviewers found
+
+| Reviewer | Score | The worst thing they found | What we did |
+|---|---|---|---|
+| TMS and write-back | 18 of 30 | A waiting booking could overwrite a newer one (D16) | New `writes.js`; tests for each case |
+| Conversation | 13 of 20 | 20 misreadings, such as "I don't have UPI" read as "I want UPI" | Fixed all but one. On their 289 test chats, 286 now end as they wanted |
+| Safety | 5.5 of 10 | Names reached the AI model; one demo STOP silenced all demos | Allow-list (D3), STOP per phone or per shipment, limits on flooding and password guessing |
+| Console | 9.5 of 15 | Giving a chat back left the customer without an answer | D17, D18, D20, results by reason and brand, phone layout |
+| Docs and engineering | 7 of 10, 9 of 15 | The eval passed with the confirm step removed | Stricter eval, 19 more tests, corrected claims in the docs |
+
+The scores are from before the fixes. Nobody has scored it again since.
+
+One more bug came from our own fix: the new rule "at 7 means 7 o'clock" also matched inside "Fl**at 7**", so house numbers became delivery times. The stricter eval caught it within a minute. That is what the eval is for.
+
+## 7. Still to do
 
 - Deploy with a hosted Postgres, then run the evals against the live link.
-- Run the 300 samples and the harder set with the model on. The free daily limit was too small to do it on the first day.
+- Run the evals with the model again after D1c, and the 300 samples for the first time. The free daily limit is too small to do it in one day.
 - Before real customers: quiet hours, named logins, encrypted TMS keys, real WhatsApp.
