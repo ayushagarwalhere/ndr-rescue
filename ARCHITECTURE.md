@@ -21,7 +21,7 @@ Node.js without a framework, Postgres, and plain HTML pages. `lib/app.js` is one
 
 1. **Lock.** `withLock` lets one message per conversation through at a time, using a row in Postgres, so it also works across servers. The lock expires after 150 seconds if a server dies.
 2. **Read.** `parse()` finds language, day, slot, address and intent with rules. It returns `sure: false` when it is guessing, for example when two days are mentioned.
-3. **Ask the model, only if unsure.** `classify()` sends masked text and gets back labels, a date and a slot. Code checks each field. If the model is down, the rules' best guess is used.
+3. **Ask the model, only if unsure.** `classify()` sends masked text and gets back labels, a date and a slot. Code checks each field. Free plans limit each model separately per day, so `LLM_MODEL` is a list and the next one is tried when one fails. If all fail, the rules' best guess is used.
 4. **Safety first.** STOP is handled before anything else. If a person from the desk owns the chat, the agent stays quiet.
 5. **Draft.** What the customer asked for is merged into `draft`. Days are checked against the TMS rules, and pincodes against the pincode endpoint.
 6. **Confirm.** When nothing is missing, the whole draft is repeated back. Nothing has been written yet.

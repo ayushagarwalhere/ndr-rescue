@@ -14,15 +14,16 @@ const model = createServer(async (req, res) => {
   let s = ''; for await (const c of req) s += c;
   prompts.push(s);
   res.setHeader('connection', 'close');
-  if (answer === 'down') return res.writeHead(500).end('{}');
-  res.end(JSON.stringify({ choices: [{ message: { content: typeof answer === 'string' ? answer : JSON.stringify(answer) } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }));
+  const reply = typeof answer === 'function' ? answer(s) : answer;
+  if (reply === 'down') return res.writeHead(500).end('{}');
+  res.end(JSON.stringify({ choices: [{ message: { content: typeof reply === 'string' ? reply : JSON.stringify(reply) } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }));
 });
 await new Promise((r) => model.listen(0, '127.0.0.1', r));
 model.unref();
 const day = istDay(Date.now(), [1, 2].find((n) => !isSunday(istDay(Date.now(), n))));
 
 async function withModel(work) {
-  process.env.LLM_BASE_URL = `http://127.0.0.1:${model.address().port}`; process.env.LLM_API_KEY = 'x'; prompts = [];
+  process.env.LLM_BASE_URL = `http://127.0.0.1:${model.address().port}`; process.env.LLM_API_KEY = 'x'; process.env.LLM_MODEL = 'first,second'; prompts = [];
   try { await work(); } finally { delete process.env.LLM_BASE_URL; delete process.env.LLM_API_KEY; }
 }
 const begin = async (reason) => { const awb = mock.add(reason, 'en'); return { awb, id: (await start('eval', 'tms_llm' + awb, awb)).id, s: mock.shipments.get(awb) }; };
@@ -41,6 +42,13 @@ test('a model that is down, talks nonsense or invents values changes nothing by 
   for (answer of ['down', 'not json', { intents: 'refund', date: 'soon', slot: 'midnight' }]) assert.equal((await receive(c.id, 'hmm let me think about all that')).length, 1);
   assert.equal(c.s.status, 'NDR');
   assert.deepEqual(toParsed({ intents: null, date: '2026-99-99', slot: 'x' }), { sure: true });
+}));
+
+test('when one model is over its limit the next one answers', () => withModel(async () => {
+  const c = await begin('CUSTOMER_REFUSED');
+  answer = (body) => (body.includes('"first"') ? 'down' : { intents: ['return'], language: 'en' });
+  assert.match((await receive(c.id, 'got a better one from the market instead'))[0].text, /send your Kurta back/);
+  assert.equal(prompts.length, 2);
 }));
 
 test('the timeline never stores the customer address or phone in plain "understood" events', async () => {

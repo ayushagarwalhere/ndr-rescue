@@ -49,11 +49,14 @@ POST /api/eval/conversations/{id}/messages   {"text"}                → {"messa
 
 ## Results
 
-Scored on what reached a fake TMS that follows the sandbox's rules and loses some replies, not on what the agent said. AI model off.
+Scored on what reached a fake TMS that follows the sandbox's rules and loses some replies, not on what the agent said.
 
-| Set | Right |
-|---|---|
-| 300 sample conversations | 300 |
-| 44 harder ones ([evals/hard.jsonl](evals/hard.jsonl)) | 43 |
+| Set | First run, rules only | Now, rules only | Now, with the AI model |
+|---|---|---|---|
+| 300 sample conversations | 297 | 300 | not run |
+| 44 harder ones ([hard.jsonl](evals/hard.jsonl)) | 38 | 43 | not run |
+| 24 written after the code ([blind.jsonl](evals/blind.jsonl)) | **15** | 20 | 24 |
 
-Both sets were used while building, so expect lower numbers on new conversations. The first run, before fixing what they showed, was 297 and 38. The one still wrong is a Hindi message where "चार बजे" (four o'clock, in words) is read as afternoon instead of evening.
+The first-run score on the last set is the fairest guide to new messages with the model off. After it we fixed the bugs it showed, so it is no longer blind. The model run used `qwen/qwen3.8-27b`, which was asked in 10 of the 24 conversations.
+
+Run one set with `npm run eval -- --file=blind`, and add `--rules` to turn the model off.

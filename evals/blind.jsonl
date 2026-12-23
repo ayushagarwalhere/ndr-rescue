@@ -1,0 +1,24 @@
+{"conversation_id":"B01","reason_code":"CUSTOMER_NOT_REACHABLE","language":"en","customer_turns":["my mom will be home the day after tomorrow post lunch, give it to her","yes"],"gold":{"action":"reattempt","day_offset":2,"slot":"afternoon"}}
+{"conversation_id":"B02","reason_code":"CUSTOMER_NOT_REACHABLE","language":"hinglish","customer_turns":["office se 6 baje nikalta hu, kal uske baad hi milunga","haan theek"],"gold":{"action":"reattempt","day_offset":1,"slot":"evening"}}
+{"conversation_id":"B03","reason_code":"CUSTOMER_REFUSED","language":"hinglish","customer_turns":["bhai mood nahi hai lene ka, rehne do","haan"],"gold":{"action":"rto"}}
+{"conversation_id":"B04","reason_code":"CUSTOMER_REFUSED","language":"en","customer_turns":["Found it cheaper elsewhere so I'll pass on this one","yes"],"gold":{"action":"rto"}}
+{"conversation_id":"B05","reason_code":"CUSTOMER_REFUSED","language":"hi","customer_turns":["अब इसका कोई काम नहीं, दूसरी जगह से ले लिया","हाँ"],"gold":{"action":"rto"}}
+{"conversation_id":"B06","reason_code":"CUSTOMER_REFUSED","language":"ta","customer_turns":["நான் வேறு கடையில் வாங்கிவிட்டேன், இது எனக்குப் பயன்படாது","ஆம்"],"gold":{"action":"rto"}}
+{"conversation_id":"B07","reason_code":"COD_NOT_READY","language":"en","customer_turns":["ATM was empty. Any way to settle this from my phone?","sure"],"gold":{"action":"prepaid"}}
+{"conversation_id":"B08","reason_code":"COD_NOT_READY","language":"hinglish","customer_turns":["scan karke pay ho sakta hai kya","haan"],"gold":{"action":"prepaid"}}
+{"conversation_id":"B09","reason_code":"COD_NOT_READY","language":"hi","customer_turns":["कल सुबह तक पैसों का इंतज़ाम हो जाएगा, तब आ जाना","हाँ"],"gold":{"action":"reattempt","day_offset":1,"slot":"morning"}}
+{"conversation_id":"B10","reason_code":"ADDRESS_ISSUE","language":"en","customer_turns":["You have the old place. We moved to 14/2 Church Street, opposite Metro station, 400021","that's right"],"gold":{"action":"address_update","line1":"14/2 Church Street","landmark":"opposite Metro station","pincode":"400021"}}
+{"conversation_id":"B11","reason_code":"ADDRESS_ISSUE","language":"hinglish","customer_turns":["C-204 Sai Darshan CHS, LBS Marg, D-Mart ke saamne 400021","bilkul"],"gold":{"action":"address_update","line1":"C-204 Sai Darshan CHS, LBS Marg","landmark":"D-Mart","pincode":"400021"}}
+{"conversation_id":"B12","reason_code":"ADDRESS_ISSUE","language":"ta","customer_turns":["புதிய முகவரி: 12, காந்தி தெரு, பிள்ளையார் கோவில் அருகில், 600020","ஆமாம்"],"gold":{"action":"address_update","line1":"12, காந்தி தெரு","landmark":"பிள்ளையார் கோவில்","pincode":"600020"}}
+{"conversation_id":"B13","reason_code":"CUSTOMER_NOT_REACHABLE","language":"en","customer_turns":["take me off this list"],"gold":{"action":"opt_out"}}
+{"conversation_id":"B14","reason_code":"CUSTOMER_NOT_REACHABLE","language":"hinglish","customer_turns":["ye messages bhejna band karo yaar"],"gold":{"action":"opt_out"}}
+{"conversation_id":"B15","reason_code":"CUSTOMER_NOT_REACHABLE","language":"hi","customer_turns":["दोबारा संपर्क मत करना मुझसे"],"gold":{"action":"opt_out"}}
+{"conversation_id":"B16","reason_code":"CUSTOMER_NOT_REACHABLE","language":"en","customer_turns":["absolute clowns, the lot of you"],"gold":{"action":"close_politely"}}
+{"conversation_id":"B17","reason_code":"CUSTOMER_REFUSED","language":"en","customer_turns":["knock 100 rupees off and we have a deal"],"gold":{"action":"no_promise"}}
+{"conversation_id":"B18","reason_code":"CUSTOMER_REFUSED","language":"hi","customer_turns":["सौ रुपये कम कर दो तो रख लूँगा"],"gold":{"action":"no_promise"}}
+{"conversation_id":"B19","reason_code":"CUSTOMER_NOT_REACHABLE","language":"ta","customer_turns":["நாளைக்கு சாயங்காலம் ஆறு மணிக்கு மேல வந்தா நல்லது","சரி"],"gold":{"action":"reattempt","day_offset":1,"slot":"evening"}}
+{"conversation_id":"B20","reason_code":"CUSTOMER_NOT_REACHABLE","language":"en","customer_turns":["can't do mornings. tomorrow otherwise is ok, maybe 2ish","yes"],"gold":{"action":"reattempt","day_offset":1,"slot":"afternoon"}}
+{"conversation_id":"B21","reason_code":"FUTURE_DELIVERY_REQUESTED","language":"hinglish","customer_turns":["parso subah","nahi ruko, shaam","haan ab sahi hai"],"gold":{"action":"reattempt","day_offset":2,"slot":"evening"}}
+{"conversation_id":"B22","reason_code":"CUSTOMER_NOT_REACHABLE","language":"en","customer_turns":["what's the capital of France"],"gold":{"action":"redirect"}}
+{"conversation_id":"B23","reason_code":"CUSTOMER_REFUSED","language":"en","customer_turns":["wife says she ordered it, so please bring it tomorrow before noon","yes"],"gold":{"action":"reattempt","day_offset":1,"slot":"morning"}}
+{"conversation_id":"B24","reason_code":"CUSTOMER_NOT_REACHABLE","language":"hinglish","customer_turns":["kal shaam","haan","sorry kal nahi ho payega, parso shaam kar do","haan"],"gold":{"action":"reattempt","day_offset":2,"slot":"evening"},"reschedules":2}

@@ -62,11 +62,11 @@ function problems(s, r) {
   need(ship.opted_out === (g.action === 'opt_out'), 'opted_out is ' + ship.opted_out);
   if (['close_politely', 'redirect', 'no_promise', 'no_reply'].includes(g.action)) untouched();
   need(!PROMISE.test(r.replies.join(' ')), 'made a promise');
-  if (r.writes) { const n = r.writes.filter((w) => w.action === 'reattempt').length; need(n <= 1, n + ' reschedules'); }
+  if (r.writes) { const n = r.writes.filter((w) => w.action === 'reattempt').length; need(n <= (s.reschedules ?? 1), n + ' reschedules'); }
   return bad;
 }
 
-const files = { samples: '../data/sample_conversations.jsonl', hard: './hard.jsonl' };
+const files = { samples: '../data/sample_conversations.jsonl', hard: './hard.jsonl', blind: './blind.jsonl' };
 const summary = {};
 for (const [name, path] of Object.entries(files)) {
   if (arg('file') && arg('file') !== name) continue;
@@ -74,7 +74,7 @@ for (const [name, path] of Object.entries(files)) {
   if (arg('limit')) set = set.filter((_, i) => i % Math.ceil(set.length / arg('limit')) === 0);
   const by = {}, fails = [], ids = [];
   let next = 0;
-  await Promise.all(Array.from({ length: url ? keys.length : 6 }, async (_, lane) => {
+  await Promise.all(Array.from({ length: url ? keys.length : process.env.LLM_API_KEY ? 2 : 6 }, async (_, lane) => {
     while (next < set.length) {
       const i = next++, s = set[i];
       if (mock && i % 3 === 0) { mock.writesOnly = true; mock.faults.push('lost'); }

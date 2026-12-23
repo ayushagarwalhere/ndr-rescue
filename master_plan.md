@@ -45,7 +45,12 @@ The docs are short, so we sent it requests and watched. Each finding changed the
 **Chose:** rules read every message. The model is asked only when the rules are unsure.
 **Why:** most messages are simple ("kal shaam ko aana"). Rules are instant, free, and give the same answer every time. The service also keeps working when the model is down.
 **Turned down:** the model for everything. It is slower, costs money on every message, and free plans have small limits.
-**The price:** the word lists in `parse.js` need care, and new slang can be missed. The model is the safety net.
+**The price:** the word lists in `parse.js` need care, and new phrasing is often missed. On 24 messages written after the code was finished, rules alone got 15 right. So the model is not a nice extra: it is what handles people who write in their own way.
+
+### D1b. A list of AI models, tried in order
+**The problem:** the free Groq plan gave us 100 requests a day for each model. On the first try two models had none left.
+**Chose:** `LLM_MODEL` holds several names. If one refuses, the next is asked. If all refuse, the rules' best guess goes to the confirm step, where the customer can correct it.
+**Turned down:** paying for a bigger plan.
 
 ### D2. The AI model never writes to the customer
 **Chose:** replies are fixed sentences in `replies.js`. The model only returns labels such as "wants delivery" with a date.
@@ -97,7 +102,7 @@ The docs are short, so we sent it requests and watched. Each finding changed the
 ### D13. We test the result, not the words
 **Chose:** the eval plays each conversation and then looks at the shipment in the TMS.
 **Why:** an agent can say "Done!" and have written nothing. Only the TMS shows what the courier will do.
-**Being honest about it:** the 300 samples repeat a few patterns, so 300 out of 300 means less than it sounds. We wrote 44 harder ones, and used them to fix bugs, so they are not a blind test either.
+**Being honest about it:** the 300 samples repeat a few patterns, so 300 out of 300 means less than it sounds. We wrote 44 harder ones, and used them to fix bugs, so they are not a blind test either. Then we wrote 24 more after the code was done. Rules alone scored 15. That low number was the most useful one: it showed real bugs (house number "14/2" read as 14 February, "maybe 2" read as 2 May, "take me off this list" not treated as STOP). After fixes: 20 with rules, 24 with the model.
 
 ### D14. "Rescued" means agreed, not delivered
 The sandbox never says if a parcel was delivered. We count a rescue when the customer agreed and the TMS accepted. Real success needs courier data.
@@ -114,9 +119,10 @@ It is a bonus, costs money for each call, and a weak version would look bad. The
 5. Evals. First full run: 297 of 300, and 38 of 44 on the harder set. It showed that "yes, send it back" was not taken as a yes. Fixed.
 6. Chat page, console, home page, tried in a real browser against the real sandbox.
 7. Tests with a stand-in AI model that prove no personal data is sent to it.
+8. Connected a free Groq model, wrote the 24 new messages, fixed what they showed.
 
 ## 6. Still to do
 
 - Deploy with a hosted Postgres, then run the evals against the live link.
-- Measure the AI model on real unsure messages.
+- Run the 300 samples and the harder set with the model on. The free daily limit was too small to do it on the first day.
 - Before real customers: quiet hours, named logins, encrypted TMS keys, real WhatsApp.
