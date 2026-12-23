@@ -14,7 +14,7 @@ for (const fault of ['lost', 'lost500']) test(`a write whose reply is lost (${fa
   const awb = mock.add('CUSTOMER_NOT_REACHABLE', 'en');
   mock.faults = [fault, '500', fault];
   const out = await tms.write(key, awb, 'reattempt', slot, 'id-' + awb);
-  assert.equal(out.status, 'REATTEMPT_SCHEDULED');
+  assert.equal(out.data.status, 'REATTEMPT_SCHEDULED');
   assert.equal(mock.applied.length, 1);
   assert.equal(mock.calls, 4);
 });

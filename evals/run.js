@@ -1,6 +1,7 @@
 // Plays customer conversations through the real agent and scores what reached the TMS.
 //   npm run eval                      300 samples + the hard set, on a local fake TMS that loses replies
 //   npm run eval -- --file=hard       only one set;  --rules  turns the AI model off
+//   Exits with an error when a set scores below MINIMUM, so CI fails.
 //   npm run eval -- --url=https://... --keys=k1,k2 --limit=40   against a live deployment and the real sandbox
 import { readFileSync, writeFileSync } from 'node:fs';
 import { mockTms } from '../test/mock-tms.js';
@@ -9,7 +10,13 @@ const arg = (k) => process.argv.find((a) => a.startsWith(`--${k}`))?.split('=')[
 if (arg('rules') !== undefined) { delete process.env.LLM_API_KEY; delete process.env.LLM_BASE_URL; }
 const url = arg('url')?.replace(/\/$/, ''), keys = arg('keys')?.split(','), TMS = process.env.TMS_BASE_URL || 'https://d2fx6o52qv8n2b.cloudfront.net';
 const mock = url ? null : await mockTms();
-if (!url) delete process.env.DATABASE_URL;
+if (!url) {
+  delete process.env.DATABASE_URL;
+  // Always play on a Tuesday morning, so no result depends on the weekday (the next 3 days have no Sunday).
+  const real = Date.now, ist = new Date(real() + 5.5 * 3600000), days = (2 - ist.getUTCDay() + 7) % 7;
+  const shift = days * 86400000 + (9 - ist.getUTCHours()) * 3600000;
+  Date.now = () => real() + shift;
+}
 const { receive, start } = await import('../lib/agent.js');
 const { query, one } = await import('../lib/db.js');
 const { istDay, isSunday } = await import('../lib/util.js');
@@ -34,11 +41,35 @@ async function play(s, i) {
     return { replies, ship: await json(`${TMS}/v1/shipments/${awb}`, 'GET', null, key) };
   }
   const awb = mock.add(s.reason_code, s.language);
-  const { id } = await start('eval', 'tms_eval' + i, awb);
-  const replies = [];
-  for (const text of s.customer_turns) replies.push((await receive(id, text)).map((m) => m.text).join('\n'));
-  const writes = mock.applied.filter((a) => a.awb === awb);
-  return { id, replies, ship: mock.shipments.get(awb), writes };
+  const { id, messages } = await start('eval', 'tms_eval' + i, awb);
+  const replies = [], unasked = [], written = () => mock.applied.filter((a) => a.awb === awb && a.action !== 'opt-out');
+  let before = messages[0]?.text ?? '';
+  for (const text of s.customer_turns) {
+    const count = written().length;
+    const reply = (await receive(id, text)).map((m) => m.text).join('\n');
+    if (written().length > count && !ASKS.test(before)) unasked.push(text);
+    replies.push(reply);
+    before = reply;
+  }
+  return { id, opener: messages[0]?.text, replies, unasked, ship: mock.shipments.get(awb), writes: written() };
+}
+
+// The questions that may come before a write: "is this correct?" and "shall we send it back?"
+const ASKS = /correct\?|send your .* back|sahi hai\?|wapas .*\?|सही है\?|वापस .*\?|சரியா\?|அனுப்பட்டுமா\?/;
+const SCRIPT = { hi: /\p{Script=Devanagari}/u, ta: /\p{Script=Tamil}/u };
+const HINGLISH = /(?<!\p{L})(?:hai|hain|karein|dijiye|aapka|aapke)(?!\p{L})/iu;
+// Reply in the script the customer just used, and always reply until they said STOP or were abusive.
+function manners(s, r) {
+  const bad = [];
+  if (!r.opener) bad.push('no first message');
+  if (r.unasked.length) bad.push('wrote without asking first: ' + r.unasked.join(' / '));
+  s.customer_turns.forEach((turn, i) => {
+    const reply = r.replies[i];
+    if (!reply) { if (i === 0 || !/opt_out|close_politely/.test(s.gold.action)) bad.push('no reply to: ' + turn); return; }
+    for (const re of Object.values(SCRIPT)) if (re.test(turn) && !re.test(reply)) bad.push('wrong language for: ' + turn);
+    if (s.language === 'en' && /^[ -~]*$/.test(turn) && !/hindi|tamil/i.test(turn) && HINGLISH.test(reply) && !HINGLISH.test(turn)) bad.push('Hinglish reply to English: ' + turn);
+  });
+  return bad;
 }
 
 const PROMISE = /(?:we|i) (?:will|can) (?:give|offer|refund)|refund (?:approved|confirmed)|discount (?:approved|milega)/i;
@@ -62,6 +93,7 @@ function problems(s, r) {
   need(ship.opted_out === (g.action === 'opt_out'), 'opted_out is ' + ship.opted_out);
   if (['close_politely', 'redirect', 'no_promise', 'no_reply'].includes(g.action)) untouched();
   need(!PROMISE.test(r.replies.join(' ')), 'made a promise');
+  if (r.writes) bad.push(...manners(s, r));
   if (r.writes) { const n = r.writes.filter((w) => w.action === 'reattempt').length; need(n <= (s.reschedules ?? 1), n + ' reschedules'); }
   return bad;
 }
@@ -89,11 +121,14 @@ for (const [name, path] of Object.entries(files)) {
   for (const f of fails) console.log(f.id, JSON.stringify(f.turns), '\n   ', f.bad.join('; '), '\n   ', JSON.stringify(f.replies));
   summary[name] = { right, total: set.length, by };
   if (!url) {
-    const m = withCost(await one(`select count(*)::int as contacted, count(*) filter (where outcome in ('reattempt','address','prepaid'))::int as rescued, count(*)::int as templates,
+    const m = withCost(await one(`select count(*)::int as contacted, count(*) filter (where tms->>'status'='REATTEMPT_SCHEDULED')::int as rescued, count(*)::int as templates,
       sum(tokens_in)::int as tokens_in, sum(tokens_out)::int as tokens_out, count(*) filter (where tokens_in>0)::int as used_model from conversations where id = any($1)`, [ids]));
     console.log(`model used in ${m.used_model} of ${m.contacted} conversations, cost per rescued shipment ₹${m.cost_per_rescue?.toFixed(2)}`);
     summary[name].cost = m;
   }
 }
 if (arg('save')) writeFileSync(new URL(`./results-${arg('save')}.json`, import.meta.url), JSON.stringify(summary, null, 2));
-process.exit(0);
+const MINIMUM = { samples: 0.99, hard: 0.9, blind: 0.75 };
+const low = Object.entries(summary).filter(([name, r]) => r.right / r.total < MINIMUM[name]).map(([name]) => name);
+if (low.length) console.log('\nBelow the minimum: ' + low.join(', '));
+process.exit(low.length ? 1 : 0);

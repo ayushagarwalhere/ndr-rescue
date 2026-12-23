@@ -1,15 +1,65 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NDR Rescue</title><link rel="stylesheet" href="/style.css">
-<style>main{max-width:860px;margin:0 auto;padding:40px 18px;display:grid;gap:22px}h1{font-size:30px;line-height:1.2}.two{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}form{display:grid;gap:12px}ul{margin:8px 0 0;padding-left:20px}.go{display:inline-block;margin-top:12px}</style></head><body><main>
-<div><h1>A failed delivery, fixed on chat</h1><p style="margin-top:8px;color:var(--soft)">When a Dellivery courier cannot deliver, this agent messages the customer in English, Hinglish, Hindi or Tamil, agrees a fix, and updates the transport system.</p></div>
-<div class="two">
-<section class="card"><h2 style="font-size:18px">Be the customer</h2><p style="color:var(--soft);margin:4px 0 12px">This creates a real failed delivery in the TMS sandbox and starts the chat.</p>
-<form id="f"><label>Your first name<input name="name" value="Asha" maxlength="30" required></label>
-<label>Why the delivery failed<select name="reason"><option value="CUSTOMER_NOT_REACHABLE">Customer not reachable</option><option value="ADDRESS_ISSUE">Address problem</option><option value="COD_NOT_READY">Cash not ready</option><option value="CUSTOMER_REFUSED">Refused at the door</option><option value="FUTURE_DELIVERY_REQUESTED">Asked for another day</option></select></label>
-<label>Language<select name="language"><option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">हिन्दी</option><option value="ta">தமிழ்</option></select></label>
-<button>Start the chat</button><p class="error" id="e" role="alert"></p></form></section>
-<section class="card"><h2 style="font-size:18px">Be the ops desk</h2><p style="color:var(--soft);margin-top:4px">See every conversation, read its timeline, take over, and book for the customer.</p>
-<ul><li>All customer data here is made up by the sandbox.</li><li>Reply STOP in a chat and see that nobody can message that customer again.</li></ul><a class="go" href="/ops">Open the ops console</a></section>
-</div></main><script type="module">
-f.onsubmit=async(ev)=>{ev.preventDefault();const b=f.querySelector('button');b.disabled=true;b.textContent='Creating the delivery…';e.textContent='';
-try{const r=await fetch('/api/demo',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(f)))});const d=await r.json();if(!r.ok)throw Error(d.error);location.href='/chat#'+d.id}catch(x){e.textContent=x.message;b.disabled=false;b.textContent='Start the chat'}}
-</script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NDR Rescue: a failed delivery, fixed on chat</title>
+<meta name="description" content="An agent that messages customers after a failed delivery, agrees a fix and books it in the transport system.">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/home.js"></script>
+<style>
+main{max-width:1040px;margin:0 auto;padding:44px 18px 60px;display:grid;gap:44px}
+h1{font-size:clamp(28px,4.4vw,42px);line-height:1.12;letter-spacing:-.02em;max-width:17ch}
+h2{font-size:21px;line-height:1.3}
+.lead{font-size:17px;color:var(--soft);margin-top:14px;max-width:46ch}
+.hero{display:grid;gap:28px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start}
+form{display:grid;gap:12px}
+form p{color:var(--soft)}
+form .error{color:var(--bad)}
+ol{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+li b{display:block;margin-bottom:3px}
+li{color:var(--soft)}
+li b{color:var(--ink)}
+figure{margin:0;display:grid;gap:14px}
+figure img{width:100%;height:auto;border:1px solid var(--line);border-radius:12px}
+figcaption{display:flex;gap:16px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.button{background:var(--accent);color:#fff;border-radius:8px;padding:9px 16px;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+  <section class="hero">
+    <div>
+      <h1>A failed delivery, fixed on chat</h1>
+      <p class="lead">When a Dellivery courier cannot deliver, this agent messages the customer in English, Hinglish, Hindi or Tamil, agrees what to do, and books it in the transport system. The parcel goes out again instead of going back.</p>
+    </div>
+    <form id="demo" class="card">
+      <h2>Be the customer</h2>
+      <p>This creates a failed delivery in the TMS sandbox and starts the chat.</p>
+      <label>Your first name<input name="name" value="Asha" maxlength="30" required></label>
+      <label>Why the delivery failed<select name="reason">
+        <option value="CUSTOMER_NOT_REACHABLE">Customer not reachable</option><option value="ADDRESS_ISSUE">Address problem</option>
+        <option value="COD_NOT_READY">Cash not ready</option><option value="CUSTOMER_REFUSED">Refused at the door</option>
+        <option value="FUTURE_DELIVERY_REQUESTED">Asked for another day</option>
+      </select></label>
+      <label>Language<select name="language"><option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">हिन्दी</option><option value="ta">தமிழ்</option></select></label>
+      <button>Start the chat</button>
+      <p class="error" id="error" role="alert"></p>
+    </form>
+  </section>
+  <section>
+    <h2>What the agent does</h2>
+    <ol>
+      <li><b>Asks about the actual problem</b>A wrong address, no cash, nobody home and a refusal each get their own questions.</li>
+      <li><b>Repeats it back first</b>Nothing changes in the TMS until the customer has seen it and said yes.</li>
+      <li><b>Books it exactly once</b>Lost replies and slow servers are retried without a second booking.</li>
+      <li><b>Knows when to stop</b>No refund or discount promises. STOP ends the messages. Anything unclear goes to a person.</li>
+    </ol>
+  </section>
+  <figure>
+    <figcaption><h2>The ops desk sees every step</h2><a class="button" href="/ops">Open the console</a></figcaption>
+    <img src="/console.png" width="1440" height="860" alt="The ops console: a list of conversations, one open chat, its shipment and its timeline">
+  </figure>
+</main>
+</body>
+</html>

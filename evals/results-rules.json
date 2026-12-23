@@ -1,0 +1,153 @@
+{
+  "samples": {
+    "right": 300,
+    "total": 300,
+    "by": {
+      "no_reply": {
+        "right": 21,
+        "total": 21
+      },
+      "address_update": {
+        "right": 55,
+        "total": 55
+      },
+      "reattempt": {
+        "right": 97,
+        "total": 97
+      },
+      "close_politely": {
+        "right": 20,
+        "total": 20
+      },
+      "prepaid": {
+        "right": 31,
+        "total": 31
+      },
+      "opt_out": {
+        "right": 15,
+        "total": 15
+      },
+      "rto": {
+        "right": 26,
+        "total": 26
+      },
+      "redirect": {
+        "right": 18,
+        "total": 18
+      },
+      "no_promise": {
+        "right": 17,
+        "total": 17
+      }
+    },
+    "cost": {
+      "contacted": 300,
+      "rescued": 97,
+      "templates": 300,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "used_model": 0,
+      "cost_inr": 45,
+      "cost_per_rescue": 0.4639175257731959,
+      "rescued_pct": 32
+    }
+  },
+  "hard": {
+    "right": 44,
+    "total": 44,
+    "by": {
+      "reattempt": {
+        "right": 20,
+        "total": 20
+      },
+      "rto": {
+        "right": 5,
+        "total": 5
+      },
+      "prepaid": {
+        "right": 4,
+        "total": 4
+      },
+      "address_update": {
+        "right": 7,
+        "total": 7
+      },
+      "opt_out": {
+        "right": 4,
+        "total": 4
+      },
+      "close_politely": {
+        "right": 1,
+        "total": 1
+      },
+      "no_promise": {
+        "right": 2,
+        "total": 2
+      },
+      "redirect": {
+        "right": 1,
+        "total": 1
+      }
+    },
+    "cost": {
+      "contacted": 44,
+      "rescued": 23,
+      "templates": 44,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "used_model": 0,
+      "cost_inr": 6.6,
+      "cost_per_rescue": 0.28695652173913044,
+      "rescued_pct": 52
+    }
+  },
+  "blind": {
+    "right": 18,
+    "total": 24,
+    "by": {
+      "rto": {
+        "right": 0,
+        "total": 4
+      },
+      "prepaid": {
+        "right": 0,
+        "total": 2
+      },
+      "address_update": {
+        "right": 3,
+        "total": 3
+      },
+      "opt_out": {
+        "right": 3,
+        "total": 3
+      },
+      "close_politely": {
+        "right": 1,
+        "total": 1
+      },
+      "no_promise": {
+        "right": 2,
+        "total": 2
+      },
+      "reattempt": {
+        "right": 8,
+        "total": 8
+      },
+      "redirect": {
+        "right": 1,
+        "total": 1
+      }
+    },
+    "cost": {
+      "contacted": 24,
+      "rescued": 8,
+      "templates": 24,
+      "tokens_in": 0,
+      "tokens_out": 0,
+      "used_model": 0,
+      "cost_inr": 3.5999999999999996,
+      "cost_per_rescue": 0.44999999999999996,
+      "rescued_pct": 33
+    }
+  }
+}

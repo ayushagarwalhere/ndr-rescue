@@ -31,7 +31,7 @@ async function create() {
       const awb = url.searchParams.get('awb');
       if (awb) all = all.filter((x) => x.awb === awb); else all = all.filter((x) => x.status === 'open');
       const page = +url.searchParams.get('page') || 1, per = 50;
-      return send(200, { data: all.slice((page - 1) * per, page * per), page, next_page: page * per < all.length ? page + 1 : null });
+      return send(200, { data: all.slice((page - 1) * per, page * per), page, next_page: page * per < all.length ? page + 1 : null, total: all.length });
     }
     if (kind === 'pincodes') return send(200, { pincode: id, valid: /^[1-9]\d{5}$/.test(id), serviceable: !t.unserviceable.has(id) });
     const s = t.shipments.get(id);
@@ -39,6 +39,8 @@ async function create() {
     const { ndr, ...view } = s;
     if (req.method === 'GET') return send(200, view);
     const idem = req.headers['idempotency-key'];
+    // Like the real TMS: a repeated key gets the first answer back, even if the shipment has changed since.
+    if (idem && t.seen.has(idem) && !fault) return send(200, t.seen.get(idem));
     if (!idem || !t.seen.has(idem)) {
       if (action === 'reattempt') {
         if (body.date < istDay() || body.date > istDay(Date.now(), 3)) return bad(422, 'BAD_DATE');
@@ -50,8 +52,9 @@ async function create() {
       } else if (action === 'payment-mode') { s.payment_mode = 'PREPAID_PENDING'; s.payment_link = 'https://pay.example/' + id; }
       else if (action === 'rto') s.status = 'RTO_CONFIRMED';
       else if (action === 'opt-out') s.opted_out = true;
-      if (idem) t.seen.set(idem, 1);
       t.applied.push({ awb: id, action, body });
+      const { ndr: _n, ...answer } = structuredClone(s);
+      if (idem) t.seen.set(idem, answer);
     }
     if (fault === 'lost') return req.socket.resetAndDestroy(); // the write happened, the answer never arrives
     if (fault === 'lost500') return bad(500, 'INTERNAL');

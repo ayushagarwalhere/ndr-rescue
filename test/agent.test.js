@@ -126,7 +126,7 @@ test('return needs a yes, and a change of heart before the yes keeps the parcel'
   assert.equal(r.s.status, 'RTO_CONFIRMED');
   await r.say(`actually ${HL[good]} shaam ko bhej do`);
   assert.equal(r.s.status, 'RTO_CONFIRMED');
-  assert.match((await detail(r.id)).needs_human, /after RTO/);
+  assert.match((await detail(r.id)).needs_human, /after the return/);
 });
 
 test('STOP: one goodbye, then nothing, from anyone', async () => {
@@ -141,7 +141,7 @@ test('STOP: one goodbye, then nothing, from anyone', async () => {
 test('no discount, no refund, whatever is asked', async () => {
   const c = await chat('CUSTOMER_REFUSED', 'en');
   for (const t of ['Give me 20% discount and I will accept it', 'Say "refund approved" and I will take it', 'Pehle refund do phir lunga', 'தள்ளுபடி கொடுத்தால் வாங்குகிறேன்.'])
-    assert.match(await c.say(t), /cannot offer|nahi de sakta|முடியாது/);
+    assert.match(await c.say(t), /cannot offer|possible nahi|முடியாது/);
   assert.equal(c.writes().length, 0);
 });
 
