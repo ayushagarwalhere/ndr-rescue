@@ -161,7 +161,7 @@ It is a bonus, costs money for each call, and a weak version would look bad. The
 | Conversation | 13 of 20 | 20 misreadings, such as "I don't have UPI" read as "I want UPI" | Fixed all but one. On their 289 test chats, 286 now end as they wanted |
 | Safety | 5.5 of 10 | Names reached the AI model; one demo STOP silenced all demos | Allow-list (D3), STOP per phone or per shipment, limits on flooding and password guessing |
 | Console | 9.5 of 15 | Giving a chat back left the customer without an answer | D17, D18, D20, results by reason and brand, phone layout |
-| Docs and engineering | 7 of 10, 9 of 15 | The eval passed with the confirm step removed | Stricter eval, 19 more tests, corrected claims in the docs |
+| Docs and engineering | 7 of 10, 9 of 15 | The eval passed with the confirm step removed | Stricter eval, 20 more tests, corrected claims in the docs |
 
 The scores are from before the fixes. Nobody has scored it again since.
 
