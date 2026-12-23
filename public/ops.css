@@ -6,6 +6,11 @@
 #live{min-height:0}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px}
 .tile{background:#fff;border:1px solid var(--line);border-radius:10px;padding:7px 11px}
+button.tile{text-align:left;color:inherit;font:inherit;display:flex;flex-direction:column;align-items:flex-start}
+.tile b,.tile span{flex:none}
+button.tile:hover{background:#f7f9fa}
+button.tile[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent)}
+#view:focus{outline:none}
 .tile b{display:block;font-size:20px;line-height:1.25;font-variant-numeric:tabular-nums}
 .tile span{font-size:12.5px;color:var(--soft)}
 summary{cursor:pointer;font-weight:600;font-size:14px}
@@ -69,11 +74,14 @@ fieldset label:has([type=checkbox]){display:flex;gap:7px;align-items:center;colo
 @media(max-width:900px){
   #app{height:auto;min-height:100dvh}
   .main,#view{grid-template-columns:1fr}
-  .tiles{grid-template-columns:repeat(auto-fit,minmax(96px,1fr))}
-  .filters>*{flex:1 1 140px}
+  .tiles{display:flex;overflow-x:auto} /* one row to swipe, so the list starts near the top */
+  .tile{flex:0 0 104px}
+  .filters{flex-wrap:nowrap;overflow-x:auto}
+  .filters>*{flex:0 0 auto}
+  .filters [name=q]{flex-basis:170px;min-width:0}
   #view.empty{display:none}
   .side{border-left:0;border-top:1px solid var(--line)}
   .bubbles{max-height:60dvh}
   .back{display:block}
-  .chatting .top,.chatting .tiles,.chatting .filters,.chatting .report,.chatting #rows{display:none}
+  .chatting .top,.chatting .tiles,.chatting .filters,.chatting #counting,.chatting .report,.chatting #rows{display:none}
 }

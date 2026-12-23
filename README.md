@@ -14,8 +14,8 @@ An agent that messages customers after a failed delivery, agrees a fix in Englis
 | M2 TMS client | Retries with backoff, a shared rate budget, newest page first, one idempotency key per decision |
 | M3 Conversation | A different opening for each failure reason, pincode check, landmark, online payment, confirm before writing, one reminder, polite close |
 | M4 Write-back | Re-attempt, address, payment, return and opt-out, each on the shipment's timeline |
-| M5 Console | Live list, filters, timeline, takeover, booking by the desk, results by reason and brand |
-| M6 Safety | Only known everyday words reach the AI model, masked logs, fixed replies, STOP is final |
+| M5 Console | Live list with the longest-waiting customer on top, filters, timeline, takeover, booking by the desk, results by reason and brand |
+| M6 Safety | Only words from our own lists reach the AI model, masked logs, fixed replies, STOP is final |
 | G1 Evals | `npm run eval`, with cost per rescued shipment |
 | G2 Brand settings | Tone, languages, what the agent may do alone, and auto-contact, edited in the console |
 | Bonus | Pincode serviceability check, replies in Tamil and Hindi script |
@@ -64,14 +64,14 @@ The eval plays each conversation on a fake TMS that follows the sandbox's rules 
 | Set | First run, rules only | Now, rules only | Now, with the AI model |
 |---|---|---|---|
 | 300 sample conversations | 297 | 300 | not run |
-| 44 harder ones ([hard.jsonl](evals/hard.jsonl)) | 38 | 44 | 42 |
+| 44 harder ones ([hard.jsonl](evals/hard.jsonl)) | 38 | 44 | not run on this version (42 on the last one) |
 | 24 written after the code ([blind.jsonl](evals/blind.jsonl)) | **15** | 18 | 24 |
 
 - The first-run score on the last set is the fairest guide to new messages with the model off. We have fixed bugs with it since, so it is no longer blind.
 - The first runs used an easier check than today's.
-- With rules only the last set went from 20 to 18, because the agent now says "I did not understand" where it used to guess. With the model on, it was asked in 11 of the 24, and all 24 ended right.
-- The 2 misses in the harder set were the model counting "parso" as three days ahead. Now our own reading of the day wins when both find one. The free daily limit ran out before we could run the model again after that change, so 42 and 24 are from just before it.
-- **Cost:** ₹0.3 to ₹0.5 per rescued shipment, at assumed prices and without desk time.
+- With rules only the last set went from 20 to 18, because the agent now says "I did not understand" where it used to guess. With the model on, it was asked in 9 of the 24, and all 24 ended right.
+- The 2 earlier misses in the harder set were the model counting "parso" as three days ahead. Our own reading of the day now wins when both find one. The free daily limit was too small to run that set again, so 42 is from before the change.
+- **Cost:** ₹0.3 to ₹0.5 per rescued shipment. This is mostly one ₹0.15 message divided by the share of test chats that end in a booking. Real customers will answer less often, so the real figure will be higher.
 - **Real sandbox:** 15 of 15 harder conversations, played over HTTP against the real TMS with fresh keys.
 
-Saved output: [results-rules.json](evals/results-rules.json) (rules only). Run one set with `npm run eval -- --file=blind`, and add `--rules` to turn the model off. CI fails if a set drops below its minimum.
+Saved output: [results-rules.json](evals/results-rules.json) (rules only). Run one set with `npm run eval -- --file=blind`, and add `--rules` to turn the model off. CI fails if one of the first two sets misses a single conversation, or the last set drops below 18.

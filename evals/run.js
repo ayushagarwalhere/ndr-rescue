@@ -128,7 +128,8 @@ for (const [name, path] of Object.entries(files)) {
   }
 }
 if (arg('save')) writeFileSync(new URL(`./results-${arg('save')}.json`, import.meta.url), JSON.stringify(summary, null, 2));
-const MINIMUM = { samples: 0.99, hard: 0.9, blind: 0.75 };
+// Rules give the same answer every time, so a single new miss is a bug. The model may vary a little.
+const MINIMUM = arg('rules') !== undefined ? { samples: 1, hard: 1, blind: 0.75 } : { samples: 0.99, hard: 0.9, blind: 0.75 };
 const low = Object.entries(summary).filter(([name, r]) => r.right / r.total < MINIMUM[name]).map(([name]) => name);
 if (low.length) console.log('\nBelow the minimum: ' + low.join(', '));
 process.exit(low.length ? 1 : 0);

@@ -27,13 +27,13 @@
         "right": 15,
         "total": 15
       },
-      "rto": {
-        "right": 26,
-        "total": 26
-      },
       "redirect": {
         "right": 18,
         "total": 18
+      },
+      "rto": {
+        "right": 26,
+        "total": 26
       },
       "no_promise": {
         "right": 17,

@@ -25,9 +25,10 @@
     <button class="plain" id="signOut">Sign out</button>
   </div>
   <div class="tiles" id="tiles"></div>
+  <p class="hint" id="counting"></p>
   <details class="report"><summary>Results by reason and brand</summary><div id="report"></div></details>
   <form class="filters" id="filters">
-    <input name="q" type="search" placeholder="AWB or name" aria-label="Search by AWB or name">
+    <input name="q" type="search" placeholder="AWB, name or phone" aria-label="Search by AWB, name or phone">
     <select name="state" aria-label="Status">
       <option value="">All contacted</option><option value="open">Waiting for customer</option><option value="confirming">Waiting for a yes</option>
       <option value="done">Resolved</option><option value="closed">Closed politely</option><option value="opted_out">Said STOP</option><option value="new">Not contacted yet</option>
@@ -38,11 +39,12 @@
     </select>
     <select name="brand" aria-label="Brand"><option value="">All brands</option></select>
     <select name="source" aria-label="Source"><option value="">All sources</option><option value="pilot">Pilot feed</option><option value="demo">Demo chats</option><option value="eval">Test runs</option></select>
+    <label><input type="checkbox" name="waiting" value="1"> Customer waiting</label>
     <label><input type="checkbox" name="queue" value="1"> Needs the desk</label>
   </form>
   <div class="main">
     <div id="rows"></div>
-    <section id="view" class="empty" aria-label="Conversation">Pick a conversation</section>
+    <section id="view" class="empty" tabindex="-1" aria-label="Conversation">Pick a conversation</section>
   </div>
 </div>
 

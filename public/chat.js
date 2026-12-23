@@ -1,6 +1,7 @@
 // The customer's side of the chat. In the pilot this is WhatsApp; this page stands in for it.
 const $ = (id) => document.getElementById(id);
 const id = location.hash.slice(1);
+const OFFLINE = 'No connection. Trying again…';
 let last = { messages: [] }, sending = null, drawn = '';
 
 const time = (x) => new Date(x).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
@@ -10,6 +11,7 @@ function draw() {
   const key = JSON.stringify([last, sending]);
   if (key === drawn) return;
   drawn = key;
+  const list = $('list'), follow = sending || list.scrollHeight - list.scrollTop - list.clientHeight < 80; // do not pull down someone reading older messages
   $('brand').textContent = last.brand || 'Delivery help';
   $('list').replaceChildren();
   for (const m of last.messages) add(add($('list'), 'div', 'b ' + m.who, m.text), 'small', '', (m.who === 'ops' ? 'Delivery team · ' : '') + time(m.at));
@@ -19,7 +21,7 @@ function draw() {
   }
   if (last.stopped) add($('list'), 'div', 'note', 'You have stopped messages from us.');
   $('form').hidden = Boolean(last.stopped);
-  $('list').scrollTop = $('list').scrollHeight;
+  if (follow) list.scrollTop = list.scrollHeight;
 }
 async function load() {
   const response = await fetch('/api/chat/' + encodeURIComponent(id));
@@ -28,6 +30,7 @@ async function load() {
   const data = await response.json();
   if (sending) return; // the answer to our own message is on its way
   last = data;
+  if ($('error').textContent === OFFLINE) $('error').textContent = '';
   draw();
 }
 $('form').onsubmit = async (e) => {
@@ -39,12 +42,13 @@ $('form').onsubmit = async (e) => {
   sending = text;
   draw();
   try {
-    const response = await fetch('/api/chat/' + id, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+    const response = await fetch('/api/chat/' + id, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) }).catch(() => { throw Error('no connection. Press Send to try again'); });
     if (!response.ok) throw Error((await response.json()).error);
   } catch (error) { $('error').textContent = 'Not sent: ' + error.message; $('text').value = text; }
   sending = null;
+  draw(); // even if the next load fails, "typing" must go
   await load().catch(() => {});
   $('text').focus();
 };
 const timer = setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 4000);
-load().catch(() => { $('error').textContent = 'No connection. Trying again…'; });
+load().catch(() => { $('error').textContent = OFFLINE; });

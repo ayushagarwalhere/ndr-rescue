@@ -73,6 +73,29 @@ test('correcting at the confirm step', async () => {
   assert.equal(c.writes().length, 1);
 });
 
+test('a plain no books nothing and asks what to change', async () => {
+  for (const no of ['no', 'nahi', 'नहीं', 'இல்லை']) {
+    const c = await chat('CUSTOMER_NOT_REACHABLE', 'en');
+    await c.say(`${EN[good]} evening`);
+    await c.say(no);
+    assert.equal(c.writes().length, 0);
+    const d = await detail(c.id);
+    assert.equal(d.state, 'open'); assert.equal(d.draft.date, undefined);
+  }
+  const r = await chat('CUSTOMER_REFUSED', 'en');
+  await r.say('return it');
+  assert.match(await r.say('no'), /What should I change/);
+  assert.equal(r.writes().length, 0);
+});
+
+test('the reply follows the language and script the customer just used', async () => {
+  const c = await chat('CUSTOMER_NOT_REACHABLE', 'en');
+  assert.match(await c.say(`${HI[good]} शाम को आइए`), /क्या यह सही है/);
+  assert.match(await c.say(`${TA[good]} காலை வாங்க`), /இது சரியா/);
+  assert.match(await c.say(`${HL[good]} shaam ko bhej do bhai`), /Kya ye sahi hai/);
+  assert.match(await c.say('please come in the afternoon'), /Is this correct/);
+});
+
 test('Sunday is refused and another day is offered', async () => {
   const c = await chat('CUSTOMER_NOT_REACHABLE', 'en');
   const reply = await c.say('Sunday morning please');

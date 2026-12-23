@@ -41,6 +41,7 @@ async function create() {
     const idem = req.headers['idempotency-key'];
     // Like the real TMS: a repeated key gets the first answer back, even if the shipment has changed since.
     if (idem && t.seen.has(idem) && !fault) return send(200, t.seen.get(idem));
+    if (fault === 'ignored') return send(200, view); // says OK and does nothing
     if (!idem || !t.seen.has(idem)) {
       if (action === 'reattempt') {
         if (body.date < istDay() || body.date > istDay(Date.now(), 3)) return bad(422, 'BAD_DATE');
@@ -48,7 +49,7 @@ async function create() {
         s.status = 'REATTEMPT_SCHEDULED'; s.next_attempt = { date: body.date, slot: body.slot };
       } else if (action === 'address') {
         if (t.unserviceable.has(body.pincode)) return bad(422, 'NOT_SERVICEABLE');
-        s.address = body;
+        s.address = { ...body, city: body.city || s.address.city, landmark: body.landmark || null }; // as measured on the real one
       } else if (action === 'payment-mode') { s.payment_mode = 'PREPAID_PENDING'; s.payment_link = 'https://pay.example/' + id; }
       else if (action === 'rto') s.status = 'RTO_CONFIRMED';
       else if (action === 'opt-out') s.opted_out = true;

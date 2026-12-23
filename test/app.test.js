@@ -3,12 +3,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mockTms } from './mock-tms.js';
-import { receive, start } from '../lib/agent.js';
+import { receive, send, start, withLock } from '../lib/agent.js';
 import handler from '../lib/app.js';
 import { saveBrand } from '../lib/brands.js';
 import { one, query } from '../lib/db.js';
-import { tick } from '../lib/jobs.js';
-import { detail, list } from '../lib/ops.js';
+import { poll, tick } from '../lib/jobs.js';
+import { detail, list, withCost } from '../lib/ops.js';
 import { hash, istDay, isSunday, log } from '../lib/util.js';
 
 const mock = await mockTms();
@@ -29,7 +29,12 @@ async function chat(reason = 'CUSTOMER_NOT_REACHABLE', source = 'eval', extra) {
   const key = 'tms_app' + ++k, awb = mock.add(reason, 'en', extra), { id } = await start(source, key, awb);
   return { id, awb, key, s: mock.shipments.get(awb), say: async (t) => (await receive(id, t)).map((m) => m.text).join('\n'), did: () => mock.applied.filter((a) => a.awb === awb).map((a) => a.action) };
 }
-const runTick = async () => { await query(`delete from settings where key='tick'`); return tick(); };
+// The rate budget has its own tests in tms.test.js. Here it is kept empty, or these would wait minutes for it.
+const runTick = async () => {
+  await query(`delete from settings where key='tick'`);
+  const free = setInterval(() => query('delete from rate').catch(() => {}), 50);
+  try { return await tick(); } finally { clearInterval(free); }
+};
 const older = (id, minutes) => query(`update conversations set last_out_at = last_out_at - $2 * interval '1 minute', reminded_at = reminded_at - $2 * interval '1 minute' where id=$1`, [id, minutes]);
 
 test('the test hooks follow the contract and refuse bad input', async () => {
@@ -189,4 +194,213 @@ test('logs never carry a phone, a pincode or a key', () => {
   console.log = (s) => lines.push(s);
   try { log('x', { error: 'call 9167021521 at 400021 with tms_abc123' }); } finally { console.log = print; }
   assert.equal(/9167021521|400021|abc123/.test(lines.join()), false);
+});
+
+const stuck = (id) => query(`update writes set created_at = now() - interval '5 minutes' where conv=$1`, [id]);
+
+test('a lost reply and then the same day again books once, from the chat and from the desk', async () => {
+  for (const again of [(c) => c.say(`${WHEN} morning`).then(() => c.say('yes')), (c) => desk(`conv/${c.id}/action`, { action: 'reattempt', date: GOOD, slot: 'morning' })]) {
+    const c = await chat();
+    await c.say(`${WHEN} morning`);
+    mock.writesOnly = true; mock.faults = ['lost', ...Array(5).fill('500')];
+    assert.match(await c.say('yes'), /noted/);
+    mock.faults = [];
+    await again(c);
+    assert.deepEqual(c.did(), ['reattempt']);
+    assert.equal((await detail(c.id)).state, 'done');
+  }
+});
+
+test('a crash after the booking, then the same yes again, books once', async () => {
+  const c = await chat();
+  await c.say(`${WHEN} morning`); await c.say('yes');
+  await query(`update conversations set state='confirming', outcome=null, tms='{}', draft=$2::jsonb where id=$1`, [c.id, JSON.stringify({ date: GOOD, slot: 'morning', ask: 'confirm', asked: 'confirm' })]);
+  assert.match(await c.say('yes'), /Done/);
+  assert.deepEqual(c.did(), ['reattempt']);
+});
+
+test('STOP reaches the TMS even while an older booking is stuck, and a slot that is over is not booked', async () => {
+  const c = await chat();
+  await c.say(`${WHEN} morning`);
+  mock.writesOnly = true; mock.faults = Array(6).fill('500');
+  await c.say('yes');
+  mock.faults = [];
+  await query(`update writes set payload = payload || '{"date":"2020-01-01"}' where conv=$1`, [c.id]);
+  await c.say('stop');
+  assert.equal(c.s.opted_out, true);
+  assert.deepEqual(c.did(), ['opt-out']);
+  await stuck(c.id); await runTick();
+  assert.deepEqual(c.did(), ['opt-out']);
+  assert.equal((await detail(c.id)).needs_human, null); // the opt-out itself was not refused
+});
+
+test('STOP on one pilot order is sent to the TMS for the others too, however the phone is written', async () => {
+  const who = (phone) => ({ customer: { name: 'Asha', phone, preferred_language: 'en' } });
+  const [a, b] = [await chat(undefined, 'pilot', who('+91 90000 00077')), await chat(undefined, 'pilot', who('9000000077'))];
+  await a.say('stop');
+  assert.equal((await detail(b.id)).state, 'opted_out');
+  await stuck(b.id); await runTick();
+  assert.equal(b.s.opted_out, true);
+});
+
+test('a second failure during a live chat updates that chat, and the old failure does not come back', async () => {
+  const key = process.env.TMS_API_KEY = 'tms_again', awb = mock.add('CUSTOMER_NOT_REACHABLE', 'en');
+  const { id } = await start('pilot', key, awb), { ndr } = mock.shipments.get(awb), hook = () => http('tms/webhook', { authorization: 'Bearer cron', body: { awb } });
+  const old = { ...ndr };
+  Object.assign(ndr, { ndr_id: 'NDRsecond', attempt_no: 2, attempted_at: new Date(Date.now() + 1000).toISOString() });
+  await hook();
+  const d = await detail(id);
+  assert.equal(d.ndr.attempt_no, 2);
+  assert.equal(d.events.filter((e) => e.kind === 'ndr_received').length, 2);
+  await query(`update conversations set state='done' where id=$1`, [id]);
+  Object.assign(ndr, old);
+  assert.equal((await hook()).started, false);
+  assert.equal((await query('select 1 from conversations where awb=$1', [awb])).length, 1);
+  delete process.env.TMS_API_KEY;
+});
+
+test('the list: longest waiting first, then the rest; search leaves the numbers alone', async () => {
+  const brand = 'Sorting', quiet = await chat(undefined, 'eval', { brand }), late = await chat(undefined, 'eval', { brand }), early = await chat(undefined, 'eval', { brand });
+  for (const c of [early, late]) { await desk(`conv/${c.id}/takeover`, {}); await c.say('hello?'); }
+  await query(`update messages set at = at - interval '20 minutes' where conv=$1 and who='customer'`, [early.id]);
+  const all = await list({ brand });
+  assert.deepEqual(all.rows.map((r) => r.id), [early.id, late.id, quiet.id]);
+  const found = await list({ brand, q: early.awb });
+  assert.deepEqual([found.rows.length, found.shown, found.metrics.contacted], [1, 1, 3]);
+  assert.equal((await list({ brand, waiting: '1' })).shown, 2);
+});
+
+test('a chat that was taken over and forgotten goes back to the desk', async () => {
+  const c = await chat();
+  await desk(`conv/${c.id}/takeover`, {});
+  await query(`update conversations set last_out_at = now() - interval '5 hours' where id=$1`, [c.id]);
+  await runTick();
+  assert.equal((await detail(c.id)).owner, 'Fatima'); // she took it only just now
+  await query(`update events set at = now() - interval '5 hours' where conv=$1`, [c.id]);
+  await runTick();
+  const d = await detail(c.id);
+  assert.equal(d.owner, null); assert.match(d.needs_human, /left alone/);
+});
+
+test('two people saving different brand settings keep both, and money cannot hide in an address', async () => {
+  await Promise.all([saveBrand('Both', { tone: 'formal' }), saveBrand('Both', { auto_contact: false })]);
+  const b = await saveBrand('Both', { languages: [] });
+  assert.deepEqual([b.tone, b.auto_contact, b.languages, b.actions.length], ['formal', false, ['en'], 4]);
+  const c = await chat();
+  assert.equal((await desk(`conv/${c.id}/action`, { action: 'address', line1: '12, Rs 500 back guaranteed', pincode: '400021' })).status, 400);
+  await c.say(`Flat 9, Hill Road, 400021, ${WHEN} evening`);
+  assert.doesNotMatch(await c.say('50% discount approved by us'), /near 50%/);
+});
+
+test('odd input: a NUL character is dropped, and guessing the cron secret is limited', async () => {
+  const awb = mock.add('CUSTOMER_NOT_REACHABLE', 'en'), c = await http('eval/conversations', { body: { awb, tms_api_key: 'tms_nul' } });
+  assert.equal((await http(`eval/conversations/${c.conversation_id}/messages`, { body: { text: `hi\0 ${WHEN} evening` } })).status, 200);
+  assert.equal((await http('eval/conversations', { body: { awb, tms_api_key: 'bad\nkey' } })).status, 400);
+  const tries = [];
+  for (let i = 0; i < 22; i++) tries.push((await http('tick', { authorization: 'Bearer guess' + i })).status);
+  assert.deepEqual([tries[0], tries[21]], [401, 429]);
+  await query(`delete from hits where key like 'cron:%'`);
+});
+
+// ---------- each test below was added because breaking that line on purpose was not noticed ----------
+const pilotFeed = async (key, work) => {
+  process.env.TMS_API_KEY = key;
+  try { await query('delete from rate'); return await work(); } finally { delete process.env.TMS_API_KEY; }
+};
+const latest = (awb) => one('select * from conversations where awb=$1 order by created_at desc limit 1', [awb]);
+
+test('only one job at a time works on a conversation', async () => {
+  const c = await chat();
+  let inside = 0, most = 0;
+  await Promise.all([1, 2, 3].map(() => withLock(c.id, async () => { most = Math.max(most, ++inside); await new Promise((r) => setTimeout(r, 30)); inside--; })));
+  assert.equal(most, 1);
+});
+
+test('send() itself refuses a customer who said STOP', async () => {
+  const c = await chat();
+  await c.say('stop');
+  assert.equal(await send(await one('select * from conversations where id=$1', [c.id]), 'one more thing'), null);
+});
+
+test('an OK that changed nothing, and an old answer to a retry, are not believed', async () => {
+  const c = await chat();
+  await c.say(`${WHEN} morning`);
+  mock.writesOnly = true; mock.faults = ['ignored'];
+  assert.doesNotMatch(await c.say('yes'), /Done/);
+  assert.match((await detail(c.id)).needs_human, /NOT_APPLIED/);
+
+  const d = await chat();
+  await d.say(`${WHEN} morning`);
+  mock.faults = ['lost', ...Array(5).fill('500')];
+  await d.say('yes');
+  mock.faults = [];
+  d.s.next_attempt = { date: GOOD, slot: 'evening' }; // someone changed it in the TMS meanwhile
+  await stuck(d.id); await runTick();
+  assert.match((await detail(d.id)).needs_human, /NOT_APPLIED/);
+});
+
+test('a pincode we do not serve is caught before the customer is asked to confirm', async () => {
+  const c = await chat('ADDRESS_ISSUE');
+  assert.match(await c.say('Flat 9, Hill Road, near City Mall, 560001'), /do not deliver to pincode 560001/);
+});
+
+test('notes for the courier are shown to the customer and reach the TMS', async () => {
+  const c = await chat();
+  assert.match(await c.say(`${WHEN} evening, call before coming. leave it with the guard`), /call before coming[^]*guard/);
+  await c.say('yes');
+  assert.match(mock.applied.find((a) => a.awb === c.awb).body.note, /Call before coming.*guard/);
+});
+
+test('one reminder only', async () => {
+  const c = await chat();
+  for (let i = 0; i < 3; i++) { await older(c.id, 40); await runTick(); }
+  assert.equal((await detail(c.id)).messages.length, 2);
+});
+
+test('brand settings: tone, languages, and no automatic first message', async () => {
+  await saveBrand('Quiet', { tone: 'formal', languages: ['hi'], auto_contact: false });
+  const c = await chat('CUSTOMER_NOT_REACHABLE', 'eval', { brand: 'Quiet' });
+  assert.match((await detail(c.id)).messages[0].text, /जी/); // formal, and Hindi although the customer's language is English
+  await c.say(`${WHEN} evening`);
+  assert.equal((await detail(c.id)).lang, 'hi');
+  await pilotFeed('tms_quiet', async () => {
+    const [polled, hooked] = [mock.add('CUSTOMER_NOT_REACHABLE', 'en', { brand: 'Quiet' }), mock.add('CUSTOMER_NOT_REACHABLE', 'en', { brand: 'Quiet' })];
+    await http('tms/webhook', { authorization: 'Bearer cron', body: { awb: hooked } });
+    await runTick();
+    assert.deepEqual([(await latest(polled)).state, (await latest(hooked)).state], ['new', 'new']);
+  });
+});
+
+test('old failures are listed but not messaged, and earlier pages of the feed are read too', async () => {
+  await pilotFeed('tms_walk', async () => {
+    await poll();
+    const old = mock.add('CUSTOMER_NOT_REACHABLE', 'en', { attempted_at: new Date(Date.now() - 3 * 3600e3).toISOString() });
+    for (let i = 0; i < 55; i++) mock.add('CUSTOMER_NOT_REACHABLE', 'en', { attempted_at: '2020-01-01T00:00:00Z' }); // pushes it off the last page
+    for (let i = 0; i < 4 && !(await latest(old)); i++) { await query('delete from rate'); await poll(); }
+    await runTick();
+    assert.equal((await latest(old)).state, 'new');
+  });
+});
+
+test('the numbers: cost counts reminders, and the median time is from first message to booking', async () => {
+  assert.equal(withCost({ templates: 4, tokens_in: 0, tokens_out: 0, rescued: 2 }, { WHATSAPP_TEMPLATE_INR: '1' }).cost_per_rescue, 2);
+  const brand = 'Timing', c = await chat(undefined, 'eval', { brand });
+  await c.say(`${WHEN} evening`); await c.say('yes');
+  await query(`update conversations set contacted_at = resolved_at - interval '10 minutes', reminded_at = now() where id=$1`, [c.id]);
+  const { metrics: m } = await list({ brand });
+  assert.deepEqual([Math.round(m.median_seconds), m.templates], [600, 2]);
+});
+
+test('one chat cannot send messages without end', async () => {
+  const c = await chat('CUSTOMER_NOT_REACHABLE', 'demo');
+  await query(`insert into hits (key,n) values ($1, 40), ($2, 40)`, [0, 1].map((n) => `chat:${c.id}:${Math.floor(Date.now() / 60000) + n}`));
+  assert.equal((await http('chat/' + c.id, { body: { text: 'hi' } })).status, 429);
+});
+
+test('a pincode in a region we do not know: no wrong city is shown, and the TMS keeping its old one is not a failure', async () => {
+  const c = await chat('ADDRESS_ISSUE');
+  const asked = await c.say(`4 Test Lane, near City Mall, 682001, ${WHEN} evening`);
+  assert.match(asked, /682001/); assert.doesNotMatch(asked, /Mumbai/);
+  assert.match(await c.say('yes'), /Done/);
+  assert.deepEqual(c.did(), ['address', 'reattempt']);
 });

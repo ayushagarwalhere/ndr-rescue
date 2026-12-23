@@ -40,6 +40,7 @@ The docs are short, so we sent it requests and watched. Each finding changed the
 | It accepts a re-attempt after a return was confirmed | We block that and send it to the desk |
 | Every test NDR made in the sandbox has the same phone number | STOP covers the phone in the pilot, but only the shipment in demo and test chats |
 | Switching to online payment does not close the NDR | After payment or an address fix, we still ask for a day |
+| If we send an address without a city, it keeps the old city | We do not count that as a failed update |
 | 429 means "too many calls" and says how many seconds to wait | We wait exactly that long |
 
 ## 4. Decisions
@@ -69,6 +70,7 @@ The docs are short, so we sent it requests and watched. Each finding changed the
 **Chose:** our own code reads addresses. Before any AI call, every word we do not know becomes `[WORD]` and every long number becomes `[NUMBER]`. Only everyday words from our own lists go out.
 **Why:** Legal said so twice.
 **What we did first, and why it was wrong:** we hid only the parts we recognised as private. A reviewer wrote "give it to my neighbour Ramesh Verma" and the name went straight through, because we did not know it was a name. Listing what is *allowed* is safer than listing what is *forbidden*: something new is hidden by default.
+**A second mistake:** Tamil words take endings, so we allowed any word that *started* like a known one. Names such as மணிகண்டன் start with மணி ("o'clock") and went through. Now the rest of the word must be a real ending too.
 **The price:** the model sees less. It still got 24 of 24 on our hardest set.
 
 ### D4. Nothing is written until the customer says yes
@@ -79,11 +81,13 @@ The docs are short, so we sent it requests and watched. Each finding changed the
 **The problem:** we send "book Friday", the TMS books it, and its answer gets lost. Did it work? If we send again, we may book twice. If we do not, we may not have booked at all.
 **Chose:** save a row in our database first. Its id travels with the request as the **idempotency key**. If we send it again with the same key, the TMS sees it has done this already and does nothing.
 **Turned down:** making the key from the day and slot. If a customer goes Friday → Saturday → Friday, the third request has the same key as the first, the TMS ignores it, and the courier comes on Saturday.
+**What we first claimed, and it was wrong:** that this alone can never book twice. A reviewer let the TMS take a booking but lose every reply, then asked for the same day again. The old row was cancelled, a new row got a new key, and the TMS booked twice. Now, if this chat asked for the same kind of change before, we look at the shipment first (`send()` in `writes.js`).
 
 ### D6. One message at a time per conversation
 **The problem:** two "yes" messages arriving together could both book.
 **Chose:** a lock kept in the database row, because several servers may be running at once.
 **Turned down:** a lock in the program's memory, which other servers cannot see.
+**Fixed later:** the second message gave up after 45 seconds, but the first could take 60. A STOP sent while the TMS was hanging was lost. Now it waits longer than the first can take.
 
 ### D7. The rate limit is counted in the database
 **Why:** 30 calls a minute is for the whole key, not for each server.
@@ -124,6 +128,7 @@ It is a bonus, costs money for each call, and a weak version would look bad. The
 ### D16. A new decision cancels the one still waiting
 **The problem:** the TMS is down, so "Thursday" is waiting. The desk books Friday. Later the TMS comes back and our retry books Thursday again.
 **Chose:** each new decision first cancels older waiting ones that it replaces. A return cancels a waiting delivery, and the other way round.
+**Order matters too:** STOP is sent first, then the address, then the day. One update that always fails goes to the back of the queue.
 
 ### D17. The customer hears what really happened
 **The problem:** if the TMS refused a booking on a retry, or the desk booked something, the customer was told nothing or the wrong thing.
@@ -135,10 +140,28 @@ It is a bonus, costs money for each call, and a weak version would look bad. The
 
 ### D19. When unsure about STOP
 "Stop" together with a delivery request ("don't text before 10, come tomorrow") is not an opt-out: we carry on and repeat how to stop. "Stop, first tell me who you are" is treated as STOP. Being wrong that way only costs us one parcel; being wrong the other way breaks a promise.
+"Ok stop" and "yes stop" once booked a delivery, because the "ok" was read first. Now a message with "stop" in it can never be a yes. The opposite mistake was there too: "the courier did not contact me" opted people out. A complaint about the past is not a request to us.
+"Don't bother me" alone is STOP. Together with an insult it is anger (D11), because the client's own samples label it that way.
 
 ### D20. A chat waiting for an answer goes to the top
 **Chose:** the console sorts by how long the *customer* has waited, not by the newest chat.
 **Why:** the desk's job is to find the person nobody has answered.
+**We said this before it was true.** Customers who never wrote came first, because the database sorts "no value" before "yes". There is a test for it now.
+
+### D21. "Take it back" and "don't take it back"
+**The problem:** 16 messages from people who *wanted* the parcel led to a return, such as "wapas mat bhejo" (don't send it back) or "yes, my husband ordered it".
+**Chose:** the "don't send it back" words are checked before the "send it back" words, and "someone at home ordered it" means they want it, never yes.
+**Why it matters most:** a wrong day costs one trip. A wrong return loses the sale.
+
+### D22. A yes with a condition is not a yes
+"Ok wait", "yes but not tomorrow" and "is cash ok?" start like a yes. We ask again. One more message is cheaper than a wrong booking. "Yes, but call before coming" is still a yes, and the note goes to the courier.
+
+### D23. If a booking goes wrong: what we tell Ritu
+1. Say sorry, and say which parcel and which day.
+2. Open its timeline in the console. It shows the customer's words, what we understood, what we repeated back, their yes, and each call to the TMS.
+3. That shows whose mistake it was: we misread it and the customer missed it at the confirm step, the TMS changed it later, or the desk booked it.
+4. Fix the booking from the console. The customer gets a message.
+5. Add the sentence to `test/parse.test.js`, so the same mistake cannot come back.
 
 ## 5. What was built, in order
 
@@ -150,8 +173,8 @@ It is a bonus, costs money for each call, and a weak version would look bad. The
 6. Chat page, console, home page, tried in a real browser against the real sandbox.
 7. Tests with a stand-in AI model that prove no personal data is sent to it.
 8. Connected a free Groq model, wrote the 24 new messages, fixed what they showed.
-
 9. Asked five reviewers (AI agents, each with one job) to score the project and try to break it. See below.
+10. Fixed what they found, asked them again, and fixed that too.
 
 ## 6. What the reviewers found
 
@@ -163,12 +186,27 @@ It is a bonus, costs money for each call, and a weak version would look bad. The
 | Console | 9.5 of 15 | Giving a chat back left the customer without an answer | D17, D18, D20, results by reason and brand, phone layout |
 | Docs and engineering | 7 of 10, 9 of 15 | The eval passed with the confirm step removed | Stricter eval, 20 more tests, corrected claims in the docs |
 
-The scores are from before the fixes. Nobody has scored it again since.
+The scores are from before the fixes.
 
 One more bug came from our own fix: the new rule "at 7 means 7 o'clock" also matched inside "Fl**at 7**", so house numbers became delivery times. The stricter eval caught it within a minute. That is what the eval is for.
+
+### Second round
+
+The same five kinds of reviewer scored the fixed version, before the fixes below.
+
+| Reviewer | First | Second | The worst thing they found this time | What we did |
+|---|---|---|---|---|
+| TMS and write-back | 18 of 30 | 23 of 30 | Two bookings when every reply was lost and the customer asked again | D5, D6, D16. All 21 of their failure cases now end right |
+| Conversation | 13 of 20 | 14.5 of 20 | 16 returns for people who wanted the parcel | D21, D22. Their 192 new test chats all pass now |
+| Safety | 5.5 of 10 | 6 of 10 | "Ok stop" booked a delivery | D3, D19. 127 of their 128 ways to say STOP work, and none of their 51 near misses opts out |
+| Console | 9.5 of 15 | 11 of 15 | People who never wrote sat above people waiting | D20, clickable tiles, drafts kept per chat, two people can edit brand settings |
+| Discovery | 7 of 10 | 8.5 of 10 | "Contacted in 30 minutes" was promised but not measured | A tile in the console |
+| Engineering | 9 of 15 | 10.5 of 15 | Reading a plain "no" as "yes" passed every test | Tests for each line they broke unnoticed, stricter CI |
+
+We used their chats to fix the agent, so those numbers show the bugs are gone. They do not predict how it does on new messages. Nobody has scored this version.
 
 ## 7. Still to do
 
 - Deploy with a hosted Postgres, then run the evals against the live link.
-- Run the evals with the model again after D1c, and the 300 samples for the first time. The free daily limit is too small to do it in one day.
+- Run the harder set with the model again, and the 300 samples for the first time. The free daily limit is too small to do it in one day.
 - Before real customers: quiet hours, named logins, encrypted TMS keys, real WhatsApp.

@@ -68,6 +68,21 @@ test('the timeline never stores the customer address or phone in plain "understo
   assert.equal(JSON.stringify((await detail(c.id)).events.filter((e) => e.kind === 'understood')).includes('Palm'), false);
 });
 
+test('a message with "stop" in it is never a yes, even if the model says so', () => withModel(async () => {
+  const c = await begin('CUSTOMER_NOT_REACHABLE'), n = [1, 2].find((x) => istDay(Date.now(), x) === day);
+  await receive(c.id, `${[, 'tomorrow', 'day after tomorrow'][n]} evening`);
+  answer = { intents: ['yes'], language: 'en' };
+  await receive(c.id, 'Kindly convey gratitude, wonderful bus stop chatter alongside everybody');
+  assert.equal(prompts.length > 0, true);
+  assert.equal(c.s.next_attempt, null);
+}));
+
+test('a key without a model name leaves the rules in charge', () => withModel(async () => {
+  delete process.env.LLM_MODEL;
+  const c = await begin('CUSTOMER_NOT_REACHABLE');
+  assert.equal((await receive(c.id, 'hmm let me think about all that')).length, 1);
+}));
+
 test('mask() hides phones, pincodes, emails and keys', () => {
   assert.equal(mask('call 91670 21521 or +91-98765 43210, pin 400 021, a@b.in, tms_abc123'), 'call [PHONE] or [PHONE], pin [NUMBER], [EMAIL], [KEY]');
 });
