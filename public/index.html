@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NDR Rescue</title><link rel="stylesheet" href="/style.css">
+<style>main{max-width:860px;margin:0 auto;padding:40px 18px;display:grid;gap:22px}h1{font-size:30px;line-height:1.2}.two{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}form{display:grid;gap:12px}ul{margin:8px 0 0;padding-left:20px}.go{display:inline-block;margin-top:12px}</style></head><body><main>
+<div><h1>A failed delivery, fixed on chat</h1><p style="margin-top:8px;color:var(--soft)">When a Dellivery courier cannot deliver, this agent messages the customer in English, Hinglish, Hindi or Tamil, agrees a fix, and updates the transport system.</p></div>
+<div class="two">
+<section class="card"><h2 style="font-size:18px">Be the customer</h2><p style="color:var(--soft);margin:4px 0 12px">This creates a real failed delivery in the TMS sandbox and starts the chat.</p>
+<form id="f"><label>Your first name<input name="name" value="Asha" maxlength="30" required></label>
+<label>Why the delivery failed<select name="reason"><option value="CUSTOMER_NOT_REACHABLE">Customer not reachable</option><option value="ADDRESS_ISSUE">Address problem</option><option value="COD_NOT_READY">Cash not ready</option><option value="CUSTOMER_REFUSED">Refused at the door</option><option value="FUTURE_DELIVERY_REQUESTED">Asked for another day</option></select></label>
+<label>Language<select name="language"><option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">हिन्दी</option><option value="ta">தமிழ்</option></select></label>
+<button>Start the chat</button><p class="error" id="e" role="alert"></p></form></section>
+<section class="card"><h2 style="font-size:18px">Be the ops desk</h2><p style="color:var(--soft);margin-top:4px">See every conversation, read its timeline, take over, and book for the customer.</p>
+<ul><li>All customer data here is made up by the sandbox.</li><li>Reply STOP in a chat and see that nobody can message that customer again.</li></ul><a class="go" href="/ops">Open the ops console</a></section>
+</div></main><script type="module">
+f.onsubmit=async(ev)=>{ev.preventDefault();const b=f.querySelector('button');b.disabled=true;b.textContent='Creating the delivery…';e.textContent='';
+try{const r=await fetch('/api/demo',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(f)))});const d=await r.json();if(!r.ok)throw Error(d.error);location.href='/chat#'+d.id}catch(x){e.textContent=x.message;b.disabled=false;b.textContent='Start the chat'}}
+</script></body></html>
