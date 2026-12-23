@@ -1,0 +1,11 @@
+name: tick
+# Runs reminders, polling and unfinished writes. Needs the APP_URL variable and the CRON_SECRET secret.
+on:
+  schedule: [{ cron: '*/5 * * * *' }]
+  workflow_dispatch:
+jobs:
+  tick:
+    if: vars.APP_URL != ''
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsS --max-time 120 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ vars.APP_URL }}/api/tick"

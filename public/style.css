@@ -1,5 +1,6 @@
 :root{--bg:#f4f5f7;--card:#fff;--ink:#14181f;--soft:#5b6472;--line:#dde1e7;--accent:#0b6e4f;--accent-soft:#e2f3ec;--warn:#9a4b00;--warn-soft:#fdf0e1;--bad:#a4262c;--mine:#d6f5cf}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,"Segoe UI",Roboto,"Noto Sans Devanagari","Noto Sans Tamil",sans-serif}
 h1,h2,h3,p{margin:0}
 a{color:var(--accent)}

@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mockTms } from './mock-tms.js';
+import { receive, start } from '../lib/agent.js';
+import { detail } from '../lib/ops.js';
+import { toParsed } from '../lib/llm.js';
+import { istDay, isSunday, mask } from '../lib/util.js';
+
+const mock = await mockTms();
+// A stand-in model: records the prompt and answers with whatever the test sets.
+let answer, prompts = [];
+const model = createServer(async (req, res) => {
+  let s = ''; for await (const c of req) s += c;
+  prompts.push(s);
+  res.setHeader('connection', 'close');
+  if (answer === 'down') return res.writeHead(500).end('{}');
+  res.end(JSON.stringify({ choices: [{ message: { content: typeof answer === 'string' ? answer : JSON.stringify(answer) } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }));
+});
+await new Promise((r) => model.listen(0, '127.0.0.1', r));
+model.unref();
+const day = istDay(Date.now(), [1, 2].find((n) => !isSunday(istDay(Date.now(), n))));
+
+async function withModel(work) {
+  process.env.LLM_BASE_URL = `http://127.0.0.1:${model.address().port}`; process.env.LLM_API_KEY = 'x'; prompts = [];
+  try { await work(); } finally { delete process.env.LLM_BASE_URL; delete process.env.LLM_API_KEY; }
+}
+const begin = async (reason) => { const awb = mock.add(reason, 'en'); return { awb, id: (await start('eval', 'tms_llm' + awb, awb)).id, s: mock.shipments.get(awb) }; };
+
+test('the model sees no name, phone, address or pincode, and its answer still needs a yes', () => withModel(async () => {
+  const c = await begin('CUSTOMER_NOT_REACHABLE');
+  answer = { intents: ['want'], date: day, slot: 'evening', language: 'en' };
+  const [m] = await receive(c.id, 'This is Kavya Sharma, 9167021521, my mom is around later at Flat 9, Palm Grove, Hill Road near Shiva temple 400021, not sure about the hour though maybe she knows');
+  for (const secret of ['Kavya', 'Sharma', '9167021521', 'Palm Grove', 'Hill Road', 'Shiva', '400021', 'Civil Lines']) assert.equal(prompts.join().includes(secret), false, secret + ' leaked');
+  assert.match(m.text, /correct\?/);
+  assert.equal(c.s.next_attempt, null);
+}));
+
+test('a model that is down, talks nonsense or invents values changes nothing by itself', () => withModel(async () => {
+  const c = await begin('CUSTOMER_NOT_REACHABLE');
+  for (answer of ['down', 'not json', { intents: 'refund', date: 'soon', slot: 'midnight' }]) assert.equal((await receive(c.id, 'hmm let me think about all that')).length, 1);
+  assert.equal(c.s.status, 'NDR');
+  assert.deepEqual(toParsed({ intents: null, date: '2026-99-99', slot: 'x' }), { sure: true });
+}));
+
+test('the timeline never stores the customer address or phone in plain "understood" events', async () => {
+  const c = await begin('ADDRESS_ISSUE');
+  await receive(c.id, 'Flat 9, Palm Grove, near Shiva temple, 400021');
+  assert.equal(JSON.stringify((await detail(c.id)).events.filter((e) => e.kind === 'understood')).includes('Palm'), false);
+});
+
+test('mask() hides phones, pincodes, emails and keys', () => {
+  assert.equal(mask('call 91670 21521 or +91-98765 43210, pin 400 021, a@b.in, tms_abc123'), 'call [PHONE] or [PHONE], pin [NUMBER], [EMAIL], [KEY]');
+});
