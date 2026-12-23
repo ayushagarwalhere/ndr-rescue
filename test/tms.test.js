@@ -1,14 +1,12 @@
-import test, { after, beforeEach } from 'node:test';
+import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mockTms } from './mock-tms.js';
 import * as tms from '../lib/tms.js';
 import { istDay, isSunday } from '../lib/util.js';
 
 const mock = await mockTms();
-process.env.TMS_BASE_URL = mock.url;
-after(() => mock.close());
 let n = 0, key;
-beforeEach(() => { key = 'tms_key' + ++n; mock.faults = []; mock.applied = []; mock.calls = 0; });
+beforeEach(() => { key = 'tms_key' + ++n; mock.faults = []; mock.writesOnly = false; mock.applied = []; mock.calls = 0; });
 const day = [1, 2].map((d) => istDay(Date.now(), d)).find((d) => !isSunday(d));
 const slot = { date: day, slot: 'morning' };
 
@@ -24,7 +22,7 @@ for (const fault of ['lost', 'lost500']) test(`a write whose reply is lost (${fa
 test('429 waits for Retry-After and then succeeds', async () => {
   mock.faults = ['429'];
   const t0 = Date.now();
-  assert.equal((await tms.checkPin(key, '400021')).serviceable, true);
+  assert.equal((await tms.checkPin(key, '400099')).serviceable, true);
   assert.ok(Date.now() - t0 >= 1000);
 });
 

@@ -2,7 +2,11 @@
 import { createServer } from 'node:http';
 import { istDay, isSunday } from '../lib/util.js';
 
-export async function mockTms() {
+process.env.DB_MEMORY = '1';
+let shared;
+// Test files run in one process and share this server and one in-memory Postgres.
+export const mockTms = () => (shared ??= create());
+async function create() {
   const t = { shipments: new Map(), seen: new Map(), applied: [], calls: 0, faults: [], unserviceable: new Set(['560001', '999999']), n: 0 };
   t.add = (reason, language, extra = {}) => {
     const awb = 'DLVT' + ++t.n;
@@ -16,7 +20,7 @@ export async function mockTms() {
     t.calls++;
     let body = ''; for await (const c of req) body += c;
     body = body ? JSON.parse(body) : {};
-    const send = (code, obj, headers = {}) => { res.writeHead(code, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(obj)); };
+    const send = (code, obj, headers = {}) => { res.writeHead(code, { 'content-type': 'application/json', connection: 'close', ...headers }); res.end(JSON.stringify(obj)); };
     const bad = (code, c) => send(code, { error: { code: c, message: c } });
     const url = new URL(req.url, 'http://x'), [, , kind, id, action] = url.pathname.split('/');
     const fault = req.method === 'POST' || !t.writesOnly ? t.faults.shift() : undefined;
@@ -56,6 +60,7 @@ export async function mockTms() {
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.url = `http://127.0.0.1:${server.address().port}`;
-  t.close = () => { server.closeAllConnections(); server.close(); };
+  process.env.TMS_BASE_URL = t.url;
+  server.unref();
   return t;
 }
