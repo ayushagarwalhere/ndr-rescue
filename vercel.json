@@ -1,0 +1,6 @@
+{
+  "cleanUrls": true,
+  "regions": ["sin1"],
+  "functions": { "api/index.js": { "maxDuration": 120 } },
+  "rewrites": [{ "source": "/api/(.*)", "destination": "/api/index" }]
+}
