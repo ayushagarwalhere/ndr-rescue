@@ -49,6 +49,7 @@
       "used_model": 0,
       "cost_inr": 45,
       "cost_per_rescue": 0.4639175257731959,
+      "returned_pct": null,
       "rescued_pct": 32
     }
   },
@@ -98,6 +99,7 @@
       "used_model": 0,
       "cost_inr": 6.6,
       "cost_per_rescue": 0.28695652173913044,
+      "returned_pct": null,
       "rescued_pct": 52
     }
   },
@@ -117,21 +119,21 @@
         "right": 3,
         "total": 3
       },
-      "opt_out": {
-        "right": 3,
-        "total": 3
+      "reattempt": {
+        "right": 8,
+        "total": 8
       },
       "close_politely": {
         "right": 1,
         "total": 1
       },
+      "opt_out": {
+        "right": 3,
+        "total": 3
+      },
       "no_promise": {
         "right": 2,
         "total": 2
-      },
-      "reattempt": {
-        "right": 8,
-        "total": 8
       },
       "redirect": {
         "right": 1,
@@ -147,6 +149,7 @@
       "used_model": 0,
       "cost_inr": 3.5999999999999996,
       "cost_per_rescue": 0.44999999999999996,
+      "returned_pct": null,
       "rescued_pct": 33
     }
   }

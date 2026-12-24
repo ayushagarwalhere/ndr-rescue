@@ -39,6 +39,8 @@
     </select>
     <select name="brand" aria-label="Brand"><option value="">All brands</option></select>
     <select name="source" aria-label="Source"><option value="">All sources</option><option value="pilot">Pilot feed</option><option value="demo">Demo chats</option><option value="eval">Test runs</option></select>
+    <select name="owner" aria-label="Owner"><option value="">Any owner</option><option value="" id="mine">My chats</option><option value="nobody">Nobody's yet</option></select>
+    <select name="days" aria-label="Period"><option value="">All time</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="28">Last 28 days</option></select>
     <label><input type="checkbox" name="waiting" value="1"> Customer waiting</label>
     <label><input type="checkbox" name="queue" value="1"> Needs the desk</label>
   </form>
@@ -52,7 +54,7 @@
   <h2>Brand settings</h2>
   <div id="brands"></div>
   <p class="error" id="brandsError" role="alert"></p>
-  <form method="dialog"><button class="plain">Close</button></form>
+  <button class="plain" id="brandsClose">Close</button>
 </dialog>
 </body>
 </html>

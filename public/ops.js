@@ -23,18 +23,18 @@ const duration = (s) => (s == null ? '–' : s < 90 ? Math.round(s) + ' s' : s <
 const rupees = (x) => (x == null ? '–' : '₹' + x.toFixed(2));
 
 // ---------- talking to the server ----------
-let password = sessionStorage.password, who = localStorage.who || '';
+let token = sessionStorage.token, who = localStorage.who || '';
 let open = location.hash.slice(1), limit = 50;
 
-const OFFLINE = 'No connection. Trying again…';
-async function api(path, body) {
+const OFFLINE = 'You are offline, or the server cannot be reached. What you see may be old. Trying again…';
+async function api(path, body, password) {
   const response = await fetch('/api/' + path, {
     method: body ? 'POST' : 'GET',
-    headers: { 'x-ops-password': encodeURIComponent(password), 'content-type': 'application/json' },
+    headers: { ...(password ? { 'x-ops-password': encodeURIComponent(password) } : { 'x-ops-token': token }), 'content-type': 'application/json' },
     body: body && JSON.stringify({ who, ...body }),
   }).catch(() => { throw Error(OFFLINE); });
-  const data = await response.json().catch(() => ({ error: 'The server did not answer properly' }));
-  if (response.status === 401) signOut('Your session ended. Enter the password again.');
+  const data = await response.json().catch(() => ({ error: 'The server did not answer properly. Try again.' }));
+  if (response.status === 401 && !password) signOut('Your session ended. Enter the password again.');
   if (!response.ok) throw Error(data.error);
   return data;
 }
@@ -42,7 +42,8 @@ async function api(path, body) {
 // ---------- signing in ----------
 let timers = [];
 function signOut(message = '') {
-  delete sessionStorage.password;
+  delete sessionStorage.token;
+  token = undefined;
   timers.forEach(clearInterval);
   $('#app').hidden = true;
   $('#login').hidden = false;
@@ -53,17 +54,19 @@ function signOut(message = '') {
 $('#signOut').onclick = () => signOut();
 $('#login').onsubmit = async (e) => {
   e.preventDefault();
-  password = $('#password').value;
+  const password = $('#password').value;
   who = $('#who').value.trim();
   try {
-    await api('ops/list?limit=1');
-    sessionStorage.password = password;
+    ({ token } = await api('ops/login', {}, password));
+    sessionStorage.token = token; // the password itself is never stored
     localStorage.who = who;
     begin();
   } catch (error) { $('#loginError').textContent = error.message; }
 };
 function begin() {
   $('#login').hidden = true;
+  $('#password').value = '';
+  $('#mine').value = who;
   $('#app').hidden = false;
   const visible = (work) => () => { if (!document.hidden) work(); };
   const tick = () => api('tick', {}).catch(() => {}); // reminders and polling keep running while a console is open
@@ -81,7 +84,6 @@ async function refresh() {
   try {
     const data = await api('ops/list?' + filters());
     $('#live').textContent = '';
-    if (frame?.error.textContent === OFFLINE) frame.error.textContent = '';
     fillFilters(data.options);
     drawTiles(data);
     drawReport(data.by);
@@ -97,7 +99,7 @@ function fillFilters({ brands, reasons }) {
 
 function drawTiles({ metrics: m, options }) {
   const source = $('[name=source]').selectedOptions[0].text;
-  $('#counting').textContent = `Counting: ${source.toLowerCase()}. Search does not change these numbers.`;
+  $('#counting').textContent = `Counting: ${source.toLowerCase()}, ${$('[name=days]').selectedOptions[0].text.toLowerCase()}. Search and the owner filter do not change these numbers.`;
   const tiles = [
     ['Customers waiting', m.waiting, 'Wrote to us and nobody has answered yet. Press to see only these', 'waiting'],
     ['Need the desk', m.needs_desk, 'The agent stopped and asked for a person. Press to see only these', 'queue'],
@@ -106,7 +108,7 @@ function drawTiles({ metrics: m, options }) {
     ['Replied', m.replied, 'Contacted customers who wrote back'],
     ['Resolved', m.resolved, 'A new delivery or a return is booked in the TMS'],
     ['Rescued', m.rescued_pct == null ? '–' : m.rescued_pct + '%', 'Share of contacted shipments the TMS shows as booked to go out again. Agreed, not yet delivered.'],
-    ['Returning', m.returned, 'The customer confirmed the return'],
+    ['Returning', m.returned + (m.returned_pct == null ? '' : ` (${m.returned_pct}%)`), 'The customer or the desk confirmed the return. In brackets: share of contacted shipments'],
     ['Median time to resolve', duration(m.median_seconds), 'From first message to booking. Pilot target: under 2 hours'],
     ['Cost per rescue', rupees(m.cost_per_rescue), 'Estimate: messages and AI, divided by rescued shipments. Desk time is not included. Pilot target: under ₹10'],
     ['Older backlog', options.backlog, 'Failures from before we started. Not contacted automatically'],
@@ -134,10 +136,12 @@ function drawReport(rows) {
 }
 
 function tag(c) {
-  if (c.waiting_since) return h('span', { className: 'tag bad' }, `Waiting ${minutesSince(c.waiting_since)} min`);
+  if (c.waiting_since) return h('span', { className: 'tag bad' }, `Waiting ${duration(60 * minutesSince(c.waiting_since))}${c.owner ? ' · ' + c.owner : ''}`);
   if (c.state === 'opted_out') return h('span', { className: 'tag' }, STATE.opted_out);
   if (c.owner && c.state !== 'done') return h('span', { className: 'tag warn' }, 'With ' + c.owner);
   if (c.needs_human) return h('span', { className: 'tag warn' }, 'Needs desk');
+  // Green only when nothing is left to do: with the address fixed but no day booked, the customer still has to choose one.
+  if (c.state !== 'done' && ['address', 'prepaid'].includes(c.outcome)) return h('span', { className: 'tag warn' }, OUTCOME[c.outcome] + ', no day yet');
   return h('span', { className: 'tag' + (OUTCOME[c.outcome] && c.outcome !== 'rto' ? ' good' : '') }, OUTCOME[c.outcome] || STATE[c.state]);
 }
 let drawnRows = '';
@@ -166,7 +170,7 @@ function choose(id) {
   openChat(id);
   if (id) $('#view').focus();
 }
-window.onpopstate = () => { if (password) openChat(location.hash.slice(1)); };
+window.onpopstate = () => { if (token) openChat(location.hash.slice(1)); };
 function openChat(id) {
   open = id;
   if (!id) { frame = null; $('#view').className = 'empty'; $('#view').replaceChildren('Pick a conversation'); }
@@ -184,11 +188,14 @@ async function show() {
   const id = open;
   let c;
   try { c = await api('ops/conv/' + id); } catch (error) {
-    if (id === open) { frame = null; $('#view').className = 'empty'; $('#view').replaceChildren(error.message); }
+    if (id !== open) return;
+    if (frame?.id === id) frame.error.textContent = error.message; // keep what is on the screen, and any half-filled form
+    else { frame = null; $('#view').className = 'empty'; $('#view').replaceChildren(error.message); }
     return;
   }
   if (id !== open) return;
   if (frame?.id !== id) frame = buildFrame(id);
+  if (frame.error.textContent === OFFLINE) frame.error.textContent = '';
   const key = JSON.stringify(c);
   if (frame.key === key) return;
   // Follow new messages, but do not pull someone down who is reading older ones.
@@ -214,6 +221,7 @@ function buildFrame(id) {
 // Runs one desk action, with the button disabled meanwhile, and shows any error next to the chat.
 async function run(verb, body = {}, button) {
   const { id, error: message } = frame; // someone may open another chat before the answer comes
+  const hadFocus = button && document.activeElement === button; // a disabled button loses the keyboard focus
   if (button) button.disabled = true;
   message.textContent = '';
   try {
@@ -224,6 +232,7 @@ async function run(verb, body = {}, button) {
   } catch (error) { message.textContent = error.message; return false; } finally {
     if (button) button.disabled = false;
     await refresh();
+    if (hadFocus && document.activeElement === document.body) (button.isConnected ? button : frame?.head.querySelector('.acts button'))?.focus();
   }
 }
 
@@ -236,8 +245,8 @@ function drawHead(c) {
     h('div', { className: 'acts' },
       c.state === 'new' && button('Start the chat', 'contact'),
       c.state !== 'new' && !mine && !over && button(c.owner ? 'Take over from ' + c.owner : 'Take over', 'takeover'),
-      (mine || (!c.owner && c.needs_human)) && !over && button('Give back to agent', 'release', 'plain'),
-      c.source !== 'eval' && h('a', { href: '/chat#' + c.id, target: '_blank' }, 'Customer view')));
+      (mine || (!c.owner && c.needs_human)) && !over && c.state !== 'new' && button('Give back to agent', 'release', 'plain'),
+      c.source !== 'eval' && h('a', { href: (c.source === 'pilot' ? '/chat?view#' : '/chat#') + c.id, target: '_blank' }, 'Customer view')));
   frame.note.textContent = c.needs_human || '';
 }
 function drawTalk(c) {
@@ -275,17 +284,18 @@ function drawShipment(c) {
   frame.shipment.replaceChildren(h('h3', {}, 'Shipment'), h('dl', {}, ...Object.entries(facts).flatMap(([name, value]) => [h('dt', {}, name), h('dd', {}, value || '–')])));
 }
 
+const REFUSED = { SUNDAY: 'no deliveries on Sunday', BAD_DATE: 'day cannot be booked', OUT_OF_RANGE: 'day cannot be booked', SLOT_PASSED: 'that slot is over', NOT_SERVICEABLE: 'we do not deliver to that pincode', NOT_APPLIED: 'it answered OK, but nothing changed' };
 const EVENTS = {
-  ndr_received: (d) => `Delivery failed: ${nice(d.reason)}${d.remark ? ` (“${d.remark}”)` : ''}`,
+  ndr_received: (d) => `Delivery failed${d.attempt ? ` (attempt ${d.attempt})` : ''}: ${nice(d.reason)}${d.remark ? ` (“${d.remark}”)` : ''}`,
   contacted: (d) => `First message sent in ${LANG[d.language] || d.language}`,
   not_contacted: (d) => 'Not contacted: ' + d.why,
   understood: (d) => `Understood by ${d.by}: ${understood(d)}`,
   asked_to_confirm: () => 'Asked the customer to confirm',
   customer_confirmed: () => 'Customer said yes',
   write_requested: (d) => `Sending to TMS: ${change(d)} (by ${d.by})`,
-  write_done: (d) => 'TMS updated: ' + change(d),
+  write_done: (d) => 'TMS updated: ' + change(d) + (d.retried ? ' (after trying again, applied once)' : ''),
   write_waiting: (d) => `TMS did not answer, will try again (${d.error})`,
-  write_failed: (d) => `TMS refused: ${change(d)} (${d.error})`,
+  write_failed: (d) => `TMS refused: ${change(d)} (${REFUSED[d.error] || d.error})`,
   write_skipped: (d) => `Not sent: ${d.why}`,
   write_dropped: (d) => (d.why ? `Not sent, ${d.why}: ` : d.tried ? 'Replaced while the TMS was not answering: ' : 'Replaced by a newer decision: ') + change(d),
   reminder: () => 'Reminder sent',
@@ -360,13 +370,16 @@ $('#brandsButton').onclick = async () => {
   $('#brandsDialog').showModal();
   try { $('#brands').replaceChildren(...(await api('ops/brands')).map(brandCard)); } catch (error) { $('#brandsError').textContent = error.message; }
 };
+const unsaved = () => document.querySelector('[data-unsaved]') && !confirm('Close without saving your changes?');
+$('#brandsDialog').oncancel = (e) => { if (unsaved()) e.preventDefault(); };
+$('#brandsClose').onclick = () => { if (!unsaved()) $('#brandsDialog').close(); };
 const FIELDS_OF = (data) => ({ tone: data.get('tone'), languages: data.getAll('languages'), actions: ['reattempt', ...data.getAll('actions')], auto_contact: data.has('auto_contact') });
 function brandCard(b) {
   const box = (name, value, text, on) => h('label', {}, h('input', { type: 'checkbox', name, value, checked: on }), text);
   const save = h('button', { className: 'plain' }, 'Save');
   const card = h('form', {
     className: 'brand',
-    oninput: () => { save.textContent = 'Save'; },
+    oninput: () => { save.textContent = 'Save'; card.dataset.unsaved = '1'; },
     async onsubmit(e) {
       e.preventDefault();
       // Only what this person changed is sent, so it cannot undo what someone else saved meanwhile.
@@ -382,7 +395,7 @@ function brandCard(b) {
       } catch (error) { $('#brandsError').textContent = error.message; }
     },
   },
-  h('h3', {}, b.brand),
+  h('h3', {}, b.brand, b.changed && h('small', {}, `Last changed by ${b.changed.by}, ${when(b.changed.at)}`)),
   h('fieldset', {}, h('legend', {}, 'Contact'), box('auto_contact', '1', 'Message customers automatically', b.auto_contact), h('label', {}, 'Tone', h('select', { name: 'tone' }, ...['friendly', 'formal'].map((t) => h('option', { value: t, selected: t === b.tone }, nice(t)))))),
   h('fieldset', {}, h('legend', {}, 'Languages'), ...Object.entries(LANG).map(([code, name]) => box('languages', code, name, b.languages.includes(code)))),
   h('fieldset', {}, h('legend', {}, 'The agent may, without a person'), ...[['address', 'Correct the address'], ['prepaid', 'Switch to online payment'], ['rto', 'Confirm a return']].map(([value, text]) => box('actions', value, text, b.actions.includes(value)))),
@@ -392,4 +405,4 @@ function brandCard(b) {
 }
 
 document.body.classList.toggle('chatting', Boolean(open));
-if (password) begin(); else signOut();
+if (token) begin(); else signOut();

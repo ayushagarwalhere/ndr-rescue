@@ -2,9 +2,13 @@
 const $ = (id) => document.getElementById(id);
 const id = location.hash.slice(1);
 const OFFLINE = 'No connection. Trying again…';
+const viewing = new URLSearchParams(location.search).has('view'); // opened from the console: staff must not type as the customer
+const STOPPED = { en: 'You have stopped messages from us.', hinglish: 'Aapne hamare messages band kar diye hain.', hi: 'आपने हमारे संदेश बंद कर दिए हैं।', ta: 'எங்கள் செய்திகளை நிறுத்திவிட்டீர்கள்.' };
 let last = { messages: [] }, sending = null, drawn = '';
 
 const time = (x) => new Date(x).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+// A link becomes clickable, but only a plain https one, and always as text, never as HTML.
+const addText = (parent, text) => { for (const part of text.split(/(https:\/\/[^\s]+)/)) if (part.startsWith('https://')) Object.assign(add(parent, 'a', '', part), { href: part, target: '_blank', rel: 'noopener' }); else parent.append(part); return parent; };
 const add = (parent, tag, className, text) => { const e = document.createElement(tag); e.className = className; e.textContent = text; parent.append(e); return e; };
 
 function draw() {
@@ -14,13 +18,14 @@ function draw() {
   const list = $('list'), follow = sending || list.scrollHeight - list.scrollTop - list.clientHeight < 80; // do not pull down someone reading older messages
   $('brand').textContent = last.brand || 'Delivery help';
   $('list').replaceChildren();
-  for (const m of last.messages) add(add($('list'), 'div', 'b ' + m.who, m.text), 'small', '', (m.who === 'ops' ? 'Delivery team · ' : '') + time(m.at));
+  for (const m of last.messages) add(addText(add($('list'), 'div', 'b ' + m.who, ''), m.text), 'small', '', (m.who === 'ops' ? 'Delivery team · ' : '') + time(m.at));
   if (sending) {
     add(add($('list'), 'div', 'b me', sending), 'small', '', 'sending');
     add($('list'), 'div', 'note', 'typing…');
   }
-  if (last.stopped) add($('list'), 'div', 'note', 'You have stopped messages from us.');
-  $('form').hidden = Boolean(last.stopped);
+  if (last.stopped) add($('list'), 'div', 'note', STOPPED[last.lang] ?? STOPPED.en);
+  if (viewing) add($('list'), 'div', 'note', 'This is what the customer sees. Reply from the console.');
+  $('form').hidden = Boolean(last.stopped) || viewing;
   if (follow) list.scrollTop = list.scrollHeight;
 }
 async function load() {
@@ -30,7 +35,7 @@ async function load() {
   const data = await response.json();
   if (sending) return; // the answer to our own message is on its way
   last = data;
-  if ($('error').textContent === OFFLINE) $('error').textContent = '';
+  if (/^Not sent: no connection/.test($('error').textContent) || $('error').textContent === OFFLINE) $('error').textContent = '';
   draw();
 }
 $('form').onsubmit = async (e) => {
@@ -43,7 +48,7 @@ $('form').onsubmit = async (e) => {
   draw();
   try {
     const response = await fetch('/api/chat/' + id, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) }).catch(() => { throw Error('no connection. Press Send to try again'); });
-    if (!response.ok) throw Error((await response.json()).error);
+    if (!response.ok) throw Error((await response.json().catch(() => ({}))).error ?? 'the server did not answer. Press Send to try again');
   } catch (error) { $('error').textContent = 'Not sent: ' + error.message; $('text').value = text; }
   sending = null;
   draw(); // even if the next load fails, "typing" must go

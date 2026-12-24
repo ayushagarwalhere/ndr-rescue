@@ -17,7 +17,8 @@ The courier's system is the **TMS** (transport management system). We talk to it
 | File | Its one job |
 |---|---|
 | `lib/tms.js` | Talk to the TMS, politely and safely |
-| `lib/parse.js` | Understand a customer's message with rules |
+| `lib/phrases.js` | The phrases we know, one list per meaning |
+| `lib/parse.js` | Understand a customer's message with rules, using those lists |
 | `lib/llm.js` | Ask an AI model when the rules are unsure |
 | `lib/replies.js` | Every sentence we can say, in four languages |
 | `lib/words.js` | Everyday words that are safe to show the AI model |
@@ -139,7 +140,7 @@ It is a bonus, costs money for each call, and a weak version would look bad. The
 **Why:** two people answering one customer is worse than one more click.
 
 ### D19. When unsure about STOP
-"Stop" together with a delivery request ("don't text before 10, come tomorrow") is not an opt-out: we carry on and repeat how to stop. "Stop, first tell me who you are" is treated as STOP. Being wrong that way only costs us one parcel; being wrong the other way breaks a promise.
+(Partly replaced by D24.) "Stop" together with a delivery request ("don't text before 10, come tomorrow") is not an opt-out: we carry on and repeat how to stop. "Stop, first tell me who you are" is treated as STOP. Being wrong that way only costs us one parcel; being wrong the other way breaks a promise.
 "Ok stop" and "yes stop" once booked a delivery, because the "ok" was read first. Now a message with "stop" in it can never be a yes. The opposite mistake was there too: "the courier did not contact me" opted people out. A complaint about the past is not a request to us.
 "Don't bother me" alone is STOP. Together with an insult it is anger (D11), because the client's own samples label it that way.
 
@@ -163,6 +164,31 @@ It is a bonus, costs money for each call, and a weak version would look bad. The
 4. Fix the booking from the console. The customer gets a message.
 5. Add the sentence to `test/parse.test.js`, so the same mistake cannot come back.
 
+### D24. STOP wins over everything else in the message
+**Changed our mind.** D19 said: STOP next to a delivery request is not an opt-out. A reviewer sent "Who is this? STOP" and "Come tomorrow. STOP", and we kept talking. Legal asked for STOP to mean stop.
+**Now:** a sentence that only says STOP is an opt-out, whatever the others say. If the message also asked for a delivery, the desk sees it and can still book it without writing to the customer.
+**What stays from D19:** "don't text me before 10, come tomorrow" has a limit in it, so it is not an opt-out.
+
+### D25. The desk cannot send a plain promise of money
+**Before:** a warning and a second click. **Problem:** the 10% offer last year came from someone who would have clicked twice.
+**Now:** "you will get a refund" is not sent. "We cannot give refunds" still can be, after a second click.
+**The limit:** it works on word lists. Someone who wants to get around it can.
+
+### D26. A longer sentence with a "no" in it does not start a return
+"No" alone, after "shall we come again?", means they do not want it. "No one came to my house" does not. Complaints about the last visit now have their own list, and a bare "no" only counts when it is almost the whole message.
+
+### D27. The word decides, not the number
+"Kal subah 8 baje" is tomorrow *morning* at 8. We used to read 8 as evening, because most people who say only "8" mean evening. Now a bare hour never overrules a word. If the two cannot both be true ("subah busy hu, 5 baje aana"), we take the later one and ask the model.
+
+### D28. An old update must not wipe out a newer wish
+If the TMS is down, a booking waits. When it finally went through, we reset the chat, and lost whatever the customer had asked for since. Now we say what was booked and ask about the newer wish again.
+
+### D29. Signing in gives a token
+Ten wrong passwords locked out everyone in the same office, even people who were already working. Now signing in gives a token for 12 hours. It is checked without looking at the wrong tries, and the browser no longer keeps the password.
+
+### D30. The phrases have their own file
+`parse.js` held lines of 1,400 characters, and nobody could explain it out loud. The lists are now in `phrases.js`, one meaning each. The move was checked by reading 1,216 messages with the old and the new code: no difference.
+
 ## 5. What was built, in order
 
 1. Read the brief, tested the TMS, wrote down its traps.
@@ -174,7 +200,7 @@ It is a bonus, costs money for each call, and a weak version would look bad. The
 7. Tests with a stand-in AI model that prove no personal data is sent to it.
 8. Connected a free Groq model, wrote the 24 new messages, fixed what they showed.
 9. Asked five reviewers (AI agents, each with one job) to score the project and try to break it. See below.
-10. Fixed what they found, asked them again, and fixed that too.
+10. Fixed what they found, asked them again, and fixed that too. Then a third time.
 
 ## 6. What the reviewers found
 
@@ -203,7 +229,25 @@ The same five kinds of reviewer scored the fixed version, before the fixes below
 | Discovery | 7 of 10 | 8.5 of 10 | "Contacted in 30 minutes" was promised but not measured | A tile in the console |
 | Engineering | 9 of 15 | 10.5 of 15 | Reading a plain "no" as "yes" passed every test | Tests for each line they broke unnoticed, stricter CI |
 
-We used their chats to fix the agent, so those numbers show the bugs are gone. They do not predict how it does on new messages. Nobody has scored this version.
+We used their chats to fix the agent, so those numbers show the bugs are gone. They do not predict how it does on new messages.
+
+### Third round
+
+New reviewers, new messages. They scored the version from the second round's fixes, before the fixes below.
+
+| Reviewer | First | Second | Third | The worst thing they found this time | What we did |
+|---|---|---|---|---|---|
+| TMS and write-back | 18 of 30 | 23 of 30 | 24 of 30 | An old update could wipe out a newer wish; "yes" failed when many chats started at once | D28, a limit on how far ahead new chats may queue |
+| Conversation | 13 of 20 | 14.5 of 20 | 14 of 20 | "Kal subah 8 baje" booked the evening; complaints started returns | D26, D27, villages and shops in addresses |
+| Safety | 5.5 of 10 | 6 of 10 | 7 of 10 | "Who is this? STOP" was not a STOP | D24, D25 |
+| Console | 9.5 of 15 | 11 of 15 | 12.5 of 15 | Ten wrong passwords locked out the whole office | D29, filters by owner and period |
+| Discovery | 7 of 10 | 8.5 of 10 | 8.5 of 10 | No pilot volume, no baseline for customers reached | Added both |
+| Engineering | 9 of 15 | 10.5 of 15 | 11.5 of 15 | The production database driver was never tested | CI now also runs every test on a real Postgres |
+| Walkthrough | 6 of 10 | 6.5 of 10 | 6.5 of 10 | `parse.js` cannot be explained line by line | D30 |
+
+The conversation score went down because each round used new, harder messages: 142 of their 154 chats ended right before the fixes. With the fixes, all 154 do. That is the honest lesson: a list of phrases never covers the next customer, so the rules must admit when they are unsure and ask the model or the customer.
+
+Nobody has scored this version.
 
 ## 7. Still to do
 

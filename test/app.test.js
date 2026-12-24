@@ -55,8 +55,13 @@ test('the console and the cron need their secret, and guessing is limited', asyn
   assert.equal((await desk('list')).status, 200);
   assert.equal((await http('tick', { authorization: 'Bearer cron' })).status, 200);
   const tries = [];
-  for (let i = 0; i < 12; i++) tries.push((await http('ops/list', { 'x-ops-password': 'guess' + i })).status);
-  assert.deepEqual([tries[0], tries[9], tries[10]], [401, 401, 429]);
+  const { token } = await desk('login', {});
+  for (let i = 0; i < 32; i++) tries.push((await http('ops/list', { 'x-ops-password': 'guess' + i })).status);
+  assert.deepEqual([tries[0], tries[29], tries[30]], [401, 401, 429]);
+  // Someone who is signed in keeps working while the office next to them is locked out.
+  assert.equal((await http('ops/list', { 'x-ops-token': token })).status, 200);
+  assert.equal((await http('ops/list', { 'x-ops-token': token.replace(/^\d/, '9') })).status, 401);
+  assert.equal((await http('ops/list', { 'x-ops-token': '1.' + token.split('.')[1] })).status, 401);
   await query(`delete from hits where key like 'password:%'`);
 });
 
@@ -92,7 +97,8 @@ test('only one person answers a chat, and money needs a second look', async () =
   assert.equal((await desk(`conv/${c.id}/message`, { text: 'Hello' })).status, 200);
   assert.equal((await desk(`conv/${c.id}/message`, { text: 'Hi' }, 'Ritu')).status, 409);
   assert.equal((await desk(`conv/${c.id}/takeover`, {}, 'Ritu')).status, 200);
-  assert.equal((await desk(`conv/${c.id}/message`, { text: 'We will give you 10% off' }, 'Ritu')).result, 'check');
+  assert.equal((await desk(`conv/${c.id}/message`, { text: 'We will give you 10% off' , sure: true }, 'Ritu')).status, 422); // a plain promise never goes out
+  assert.equal((await desk(`conv/${c.id}/message`, { text: 'Sorry, we cannot offer refunds' }, 'Ritu')).result, 'check');
   assert.equal((await detail(c.id)).messages.length, 2);
 });
 
@@ -403,4 +409,81 @@ test('a pincode in a region we do not know: no wrong city is shown, and the TMS 
   assert.match(asked, /682001/); assert.doesNotMatch(asked, /Mumbai/);
   assert.match(await c.say('yes'), /Done/);
   assert.deepEqual(c.did(), ['address', 'reattempt']);
+});
+
+test('STOP also holds for an order that comes later, and the TMS hears about it', async () => {
+  const phone = { customer: { name: 'Asha', phone: '9000000555', preferred_language: 'en' } };
+  await (await chat(undefined, 'pilot', phone)).say('stop');
+  const later = await chat(undefined, 'pilot', phone), d = await detail(later.id);
+  assert.deepEqual([d.state, d.messages.length], ['opted_out', 0]);
+  await stuck(later.id); await runTick();
+  assert.equal(later.s.opted_out, true);
+});
+
+test('a second failure for another reason gets the question that fits, unless the customer is in the middle of something', async () => {
+  const key = process.env.TMS_API_KEY = 'tms_reason', hook = (awb) => http('tms/webhook', { authorization: 'Bearer cron', body: { awb } });
+  for (const [first, sent] of [[null, 2], [`${WHEN} evening`, 3]]) {
+    const awb = mock.add('CUSTOMER_NOT_REACHABLE', 'en'), { id } = await start('pilot', key, awb);
+    if (first) await receive(id, first);
+    Object.assign(mock.shipments.get(awb).ndr, { ndr_id: 'NDRr' + sent, reason_code: 'ADDRESS_ISSUE', attempt_no: 2, attempted_at: new Date(Date.now() + 1000).toISOString() });
+    await hook(awb);
+    const d = await detail(id);
+    assert.deepEqual([d.reason, d.messages.length], ['ADDRESS_ISSUE', sent]);
+    if (!first) assert.match(d.messages.at(-1).text, /address has a problem/);
+  }
+  delete process.env.TMS_API_KEY;
+});
+
+test('a failure we saw too late goes to the desk; the old backlog does not', async () => {
+  const key = process.env.TMS_API_KEY = 'tms_late';
+  mock.shipments.clear();
+  const hours = (n) => ({ attempted_at: new Date(Date.now() - n * 3600000).toISOString() });
+  const old = mock.add(undefined, 'en', hours(50)), late = mock.add(undefined, 'en', hours(5));
+  await runTick();
+  await query(`update settings set value = value || jsonb_build_object('since', now() - interval '10 hours') where key=$1`, ['feed:' + hash(key)]); // as if we had started 10 hours ago
+  await runTick();
+  const why = async (awb) => (await one('select needs_human from conversations where awb=$1 and tenant=$2', [awb, hash(key)])).needs_human;
+  assert.match(await why(late), /too late/); assert.equal(await why(old), null);
+  delete process.env.TMS_API_KEY;
+});
+
+test('a resolved chat comes back to the desk if its owner leaves a new message unanswered', async () => {
+  const c = await chat();
+  await c.say(`${WHEN} evening`); await c.say('yes');
+  await desk(`conv/${c.id}/takeover`, {}); await c.say('one more thing please');
+  await query(`update conversations set last_in_at = last_in_at - interval '5 hours', last_out_at = last_out_at - interval '6 hours' where id=$1`, [c.id]);
+  await query(`update events set at = at - interval '6 hours' where conv=$1`, [c.id]);
+  await runTick();
+  const d = await detail(c.id);
+  assert.equal(d.owner, null); assert.match(d.needs_human, /left alone/);
+});
+
+test('filters: owner, period, and a phone number however it is typed', async () => {
+  const c = await chat(undefined, 'eval', { customer: { name: 'Zubin', phone: '+91 98111-22334', preferred_language: 'en' } });
+  await desk(`conv/${c.id}/takeover`, {}, 'Nadia');
+  const ids = async (f) => (await list(f)).rows.map((r) => r.id);
+  assert.deepEqual(await ids({ owner: 'Nadia' }), [c.id]);
+  assert.ok(!(await ids({ owner: 'nobody', limit: 500 })).includes(c.id));
+  for (const q of [' Zubin ', '9811122334', '+919811122334', '98111 22334']) assert.deepEqual(await ids({ q }), [c.id], q);
+  await query(`update conversations set created_at = now() - interval '9 days' where id=$1`, [c.id]);
+  assert.deepEqual([await ids({ q: 'Zubin', days: 7 }), await ids({ q: 'Zubin', days: 28 })], [[], [c.id]]);
+});
+
+test('"messaged in 30 min" counts 30 minutes, and bad brand names are refused', async () => {
+  const at = (minutes) => ({ brand: 'Fastco', attempted_at: new Date(Date.now() - minutes * 60000).toISOString() });
+  await chat(undefined, 'eval', at(20)); await chat(undefined, 'eval', at(40));
+  assert.equal((await list({ brand: 'Fastco' })).metrics.fast, 1);
+  assert.equal((await desk('brands/%E0%A4%A', { tone: 'formal' })).status, 400);
+  assert.equal((await desk('brands/Nobody', { tone: 'formal' })).status, 404);
+});
+
+test('the test hooks are off unless they are switched on', async () => {
+  process.env.EVAL_HOOKS = '0';
+  assert.equal((await http('eval/conversations', { body: { awb: 'X', tms_api_key: 'tms_x' } })).status, 404);
+  process.env.EVAL_HOOKS = '1';
+});
+
+test('a brand without online payment is not offered it in the first message', async () => {
+  const c = await chat('COD_NOT_READY', 'eval', { brand: 'NoPay' });
+  assert.doesNotMatch((await detail(c.id)).messages[0].text, /online/);
 });

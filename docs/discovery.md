@@ -4,7 +4,7 @@ From the brief, the kick-off call and 2,000 pilot NDR events. **NDR**: the couri
 
 ## Today
 
-The desk (40 people, led by Fatima) copies each failure to a spreadsheet and phones the customer, often after the parcel is marked for return. They reach about 35%. Each return costs the brand ₹150 to ₹200.
+The desk (40 people, led by Fatima) copies each failure to a spreadsheet and phones the customer, often after the parcel is marked for return. They reach about 35%. Each return costs the brand ₹150 to ₹200, so a rescue is worth it even at our ₹10 limit.
 
 | Reason in the pilot data | Events | Share | What usually fixes it |
 |---|---|---|---|
@@ -31,6 +31,7 @@ The desk (40 people, led by Fatima) copies each failure to a spreadsheet and pho
 | Metric | Today | Week 4 | How it is measured |
 |---|---|---|---|
 | RTO rate, pilot brands | 31% | below 24% | Returned ÷ shipped, against brands not in the pilot |
+| Customers reached | 35% | above 60% | Wrote back ÷ first messages sent |
 | Re-attempt success | unknown | above 70% | Delivered ÷ re-attempts the agent booked |
 | Median time to resolve | unknown | under 2 hours | First message to TMS update |
 | Contacted in 30 minutes | unknown | 95% | Failure to first message, shown in the console |
@@ -41,7 +42,7 @@ A **rescue** in the console means the customer agreed and the TMS booked it. The
 
 **Week 1, I would watch:** reply rate by language, bookings really delivered, wrong bookings, opt-outs per 100 chats, and why the desk took chats over.
 
-**Capacity:** a rescue takes about 4 TMS calls. At 30 calls a minute, one key handles about 7 rescues a minute.
+**Capacity:** the pilot has about 400 failures a day, about 30 in the busiest hour. A rescue takes about 4 TMS calls and one key allows 30 a minute, so about 400 an hour. First messages are sent about 30 per run, 12 runs an hour.
 
 ## Scope
 
@@ -60,7 +61,7 @@ A **rescue** in the console means the customer agreed and the TMS booked it. The
 |---|---|
 | Parcel booked twice | Each decision is saved first, and its id is the idempotency key |
 | Wrong day booked | The date is repeated in words and needs a yes |
-| Someone promises money | The agent only sends fixed sentences. The desk is warned before sending, and it is recorded |
+| Someone promises money | The agent only sends fixed sentences. A plain promise typed by the desk is not sent; a doubtful one needs a second click and is recorded |
 | Personal data reaches an AI provider | Only words from our own lists leave our server. A name made of ordinary words could still pass |
 | TMS is down | The booking waits and is sent again. The customer is told it is pending |
 | We measure agreement, not delivery | We say so, and need delivery data before claiming RTO results |

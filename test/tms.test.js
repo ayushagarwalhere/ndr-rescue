@@ -42,3 +42,13 @@ test('a call that cannot fit in its time budget fails instead of hanging', async
   await Promise.all(Array.from({ length: 8 }, () => tms.findNdr(key, 'none')));
   await assert.rejects(tms.call(key, 'GET', '/v1/ndr', { budgetMs: 100 }), { code: 'BUSY' });
 });
+
+test('a 429 makes every server that shares the key wait, not only the one that got it', async () => {
+  mock.faults = ['429'];
+  const first = tms.findNdr(key, 'none');
+  while (mock.calls < 1) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 100));
+  const t0 = Date.now();
+  await Promise.all([first, tms.findNdr(key, 'none')]);
+  assert.ok(Date.now() - t0 >= 800, 'the second call waited too');
+});

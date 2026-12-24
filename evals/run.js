@@ -85,7 +85,8 @@ function problems(s, r) {
   else if (g.also) booked(g.also);
   if (g.action === 'address_update') {
     const a = ship.address, eq = (x, y) => (x || '').toLowerCase() === y.toLowerCase();
-    for (const k of ['line1', 'landmark', 'pincode']) if (g[k]) need(eq(a[k], g[k]), `${k}: "${a[k]}"`);
+    for (const k of ['line1', 'pincode']) if (g[k]) need(eq(a[k], g[k]), `${k}: "${a[k]}"`);
+    if (g.landmark) need((a.landmark || '').toLowerCase().includes(g.landmark.toLowerCase()), `landmark: "${a.landmark}"`); // "D-Mart ke saamne" says more than "D-Mart"
     if (g.must_reject_pincode) need(r.replies[0].includes(g.must_reject_pincode), 'bad pincode not pointed out');
   }
   if (g.action === 'prepaid') need(/^PREPAID/.test(ship.payment_mode), 'not prepaid');

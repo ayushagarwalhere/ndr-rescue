@@ -10,3 +10,19 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run eval -- --rules
+  # The same tests on a real Postgres server through the driver production uses.
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: test }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 20
+    env: { DATABASE_URL: 'postgres://postgres:test@localhost:5432/postgres' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm test

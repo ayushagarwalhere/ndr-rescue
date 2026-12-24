@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { maskedMessage } from '../lib/llm.js';
-import { parse, talksMoney } from '../lib/parse.js';
+import { cityOf, moneyInAddress, parse, promisesMoney, talksMoney } from '../lib/parse.js';
 
 const is = (text, want, awaiting = false) => {
   const p = parse(text, { awaiting });
@@ -84,4 +84,64 @@ test('only known ordinary words reach the AI model', () => {
   assert.match(seen('come at 5 pm in 2 days'), /5 pm in 2 days/);
   for (const t of ['Rs 100 off', 'we will waive the delivery charge', 'you will get your money back', 'take it for 300 instead of 399', 'पैसा वापस मिल जाएगा']) assert.equal(talksMoney(t), true, t);
   for (const t of ['Please keep ₹399 ready', 'Your parcel is on its way back', 'We will come on 26 December']) assert.equal(talksMoney(t), false, t);
+});
+
+test('STOP next to anything else in the message is still STOP', () => {
+  for (const t of ['Who is this? STOP', 'come tomorrow evening. STOP', 'I do not want it, STOP', 'नहीं चाहिए। STOP', 'வேண்டாம். STOP', 'thanks. stop', 'I got it STOP', 'ＳＴＯＰ', 'st0p', '🛑', 'opt me out', 'come tomorrow and do not message me again', 'unsubscribe me please, deliver tomorrow'])
+    is(t, { stop: true });
+  for (const t of ['my house is near the last STOP', 'get down at the bus STOP', 'no call no message from your courier guy', 'कोई मैसेज नहीं कोई कॉल नहीं, सीधा फेल कर दिया', 'whatsapp pe nahi, phone pe baat karo', "don't message me before 10, come tomorrow"])
+    is(t, { stop: undefined });
+  is('come tomorrow evening. STOP', { alsoAsked: true });
+});
+
+test('a complaint about last time is not a return and not a call for the desk', () => {
+  for (const t of ['i didnt refuse anything', 'maine refuse nahi kiya', 'galti se mana kar diya tha, dobara bhej do', 'refused by mistake, please deliver', 'நான் வேண்டாம்னு சொல்லவே இல்ல', 'no one came', 'koi nahi aaya', 'कोई आया ही नहीं', 'யாரும் வரவே இல்லை', 'call nahi aaya'])
+    is(t, { rto: undefined, no: undefined, human: undefined, want: true });
+  is('ordered by mistake, cancel it', { rto: 'Customer does not want the order' });
+  is('நான் இதை ஆர்டர் பண்ணவே இல்லை', { rto: 'Customer says not ordered' });
+  is('he didnt even call me. come tomorrow morning', { human: undefined, slot: 'morning' });
+  is('doorbell is broken, come tomorrow evening', { damaged: undefined, slot: 'evening' });
+  is('phone kharab tha, kal subah aana', { damaged: undefined, slot: 'morning' });
+  is('phone kharab hai', { damaged: true }); // the parcel may be a phone
+});
+
+test('the word decides the part of the day, not a bare hour', () => {
+  is('kal subah 8 baje', { slot: 'morning', sure: true });
+  is('tomorrow night around 9', { slot: 'evening', sure: true });
+  is('subah busy hu, 5 baje aana', { slot: 'evening', sure: false });
+  is('not morning but after 4', { slot: 'evening' });
+  is('kal 10 se 12 ke beech', { slot: 'morning' });
+  is('tomorrow 2 to 4 pm', { slot: 'afternoon' });
+});
+
+test('of two days, the one with a time next to it is meant', () => {
+  const now = Date.parse('2026-12-24T04:00:00Z'); // a Thursday
+  assert.equal(parse('actually make it saturday evening, have a function tomorrow', { now }).date, '2026-12-26');
+  assert.equal(parse('sanikizhamai kaalai', { now }).date, '2026-12-26');
+});
+
+test('addresses: villages, shops, corrections and cities', () => {
+  is('ok use my brothers address then - 22 Palm Grove, Andheri West 400058', { address: { line1: '22 Palm Grove, Andheri West', pincode: '400058' } }, true);
+  is('ग्राम रामपुर, पोस्ट बेलहर, स्कूल के सामने, 272270', { address: { line1: 'ग्राम रामपुर, पोस्ट बेलहर', landmark: 'स्कूल के सामने', pincode: '272270' } }, true);
+  is('Shop 4, opposite bus stand, Kota 324001', { address: { line1: 'Shop 4', landmark: 'opposite bus stand', city: 'Kota', pincode: '324001' } }, true);
+  is('Lakshmi Nilayam, Kanakapura Road, 560062', { address: { line1: 'Lakshmi Nilayam, Kanakapura Road', pincode: '560062' } }, true);
+  is('ghar ka number 56 hai 108 nahi', { address: { line1: 'ghar 56' } }, true);
+  is('Rose Garden Bandra 400050', { address: { pincode: '400050', unread: true } }, true);
+  is('108 Civil Lines is correct, only pincode is wrong. correct one is 400014', { address: { pincode: '400014' } }, true);
+  is('gaon gaya hu, parso aana', { address: undefined }, true);
+  assert.deepEqual(['201301', '122001', '400601', '400013', '272270'].map(cityOf), ['Noida', 'Gurugram', 'Thane', 'Mumbai', undefined]);
+});
+
+test('money: a plain promise is refused, a no or a doubtful case is only questioned, and hiding the word does not help', () => {
+  for (const t of ['We will give you 10% off', 'Delivery will be free for you', 'You will be reimbursed', "We'll adjust 200 in your next order", 'aadha paisa dena bas', 'dus percent kam kar denge', 're-fund milega', 'disc0unt', 'r e f u n d', 'No problem, you get a refund', 're\u200bfund'])
+    assert.equal(promisesMoney(t), true, t);
+  for (const t of ['Sorry, we cannot offer refunds', 'keep only 500 ready']) assert.deepEqual([talksMoney(t), promisesMoney(t)], [true, false], t);
+  for (const t of ['Are you free tomorrow?', 'Our rider will reach you by 5']) assert.equal(talksMoney(t), false, t);
+  for (const t of ['near ten percent off gate', 'full money back shop', 'disc0unt shop']) assert.equal(moneyInAddress(t), true, t);
+  is('ok fine no discount, send me the link', { money: undefined, prepaid: true });
+});
+
+test('a name that is an ordinary word is hidden after "my name is"', () => {
+  assert.ok(!/May/.test(maskedMessage('my name is May, come tomorrow', {}, false)));
+  assert.ok(!/மணி/.test(maskedMessage('என் பெயர் மணி, நாளை வாங்க', {}, false)));
 });

@@ -5,6 +5,7 @@ import { istDay, isSunday, slotProblem } from '../lib/util.js';
 import { receive, start } from '../lib/agent.js';
 import { one, query } from '../lib/db.js';
 import { act, detail, list } from '../lib/ops.js';
+import { say } from '../lib/replies.js';
 
 const mock = await mockTms();
 delete process.env.LLM_BASE_URL; delete process.env.LLM_API_KEY;
@@ -208,4 +209,104 @@ test('starting twice does not message twice', async () => {
   assert.equal((await detail(c.id)).messages.length, 1);
   const { metrics } = await list({});
   assert.ok(metrics.rescued > 0 && metrics.median_seconds >= 0 && metrics.cost_per_rescue > 0);
+});
+
+test('every language names the right part of the day', async () => {
+  const SLOT = { en: ['morning', 'afternoon', 'evening'], hinglish: ['subah', 'dopahar', 'shaam'], hi: ['सुबह', 'दोपहर', 'शाम'], ta: ['காலை', 'மதியம்', 'மாலை'] };
+  for (const [lang, words] of Object.entries(SLOT)) for (const [i, word] of words.entries())
+    assert.match(say('line_when', lang, { day: '2026-12-29', slot: ['morning', 'afternoon', 'evening'][i] }), new RegExp(word), lang);
+});
+
+const slowDown = async (c) => { c.faults(Array(12).fill('500')); assert.match(await c.say('yes'), /noted/); };
+const recover = async (c) => {
+  mock.faults = [];
+  await query(`update writes set created_at = now() - interval '5 minutes' where conv=$1`, [c.id]);
+  await query(`delete from settings where key='tick'`); await query('delete from rate');
+  await (await import('../lib/jobs.js')).tick();
+};
+
+test('a newer wish is not lost when an older booking finally goes through', async () => {
+  const c = await chat('CUSTOMER_NOT_REACHABLE', 'en');
+  await c.say(`${EN[good]} morning`); await slowDown(c);
+  assert.match(await c.say(`make it ${EN[other]} evening instead`), /Is this correct/);
+  await recover(c);
+  const last = (await detail(c.id)).messages.at(-1).text;
+  assert.match(last, /morning[^]*Is this correct/); // what was booked, and the open question again
+  assert.match(await c.say('yes'), /Done/);
+  assert.deepEqual(c.s.next_attempt, { date: istDay(Date.now(), other), slot: 'evening' });
+});
+
+test('a customer who writes while an update is waiting gets it done at once', async () => {
+  const c = await chat('CUSTOMER_NOT_REACHABLE', 'en');
+  await c.say(`${EN[good]} morning`); await slowDown(c);
+  mock.faults = []; await query('delete from rate');
+  assert.match(await c.say('any update?'), /Done/);
+  assert.equal(c.writes().length, 1);
+  assert.equal((await detail(c.id)).needs_human, null);
+});
+
+test('"hello?" with an old update waiting and a newer wish open: the update goes out, the wish stays', async () => {
+  const c = await chat('CUSTOMER_NOT_REACHABLE', 'en');
+  await c.say(`${EN[good]} morning`); await slowDown(c);
+  await c.say(`make it ${EN[other]} evening instead`);
+  mock.faults = []; await query('delete from rate');
+  assert.match(await c.say('hello?'), /morning[^]*evening[^]*Is this correct/);
+  await c.say('yes');
+  assert.equal(c.s.next_attempt.slot, 'evening');
+});
+
+test('the payment link is sent even if the day after it had to wait', async () => {
+  const c = await chat('COD_NOT_READY', 'en');
+  await c.say(`I will pay online, come ${EN[good]} morning`);
+  c.faults([null, ...Array(12).fill('500')]);
+  assert.match(await c.say('yes'), /noted/);
+  await recover(c);
+  const all = (await detail(c.id)).messages.map((m) => m.text).join('\n');
+  assert.equal(all.split('https://pay.example/').length, 2); // exactly once
+});
+
+test('cash after asking to pay online goes to a person, whether or not the switch got through', async () => {
+  const c = await chat('COD_NOT_READY', 'en');
+  await c.say('I will pay online'); await c.say('yes');
+  await c.say('no, I want to pay cash');
+  assert.match((await detail(c.id)).needs_human, /cash/);
+  const d = await chat('COD_NOT_READY', 'en');
+  await d.say('I will pay online'); await slowDown(d);
+  await d.say('no, I want to pay cash');
+  assert.match((await detail(d.id)).needs_human, /cash/);
+  await recover(d);
+  assert.equal(d.s.payment_mode, 'COD');
+});
+
+test('three messages in a row we cannot read bring in a person', async () => {
+  const c = await chat('CUSTOMER_NOT_REACHABLE', 'en');
+  for (const t of ['blarg fnord', 'zibble wump', 'qwop snark']) await c.say(t);
+  assert.match((await detail(c.id)).needs_human, /could not understand/);
+});
+
+test('a longer sentence with a "no" in it does not start a return', async () => {
+  const c = await chat('CUSTOMER_NOT_REACHABLE', 'en');
+  assert.doesNotMatch(await c.say('no that is not how it went at all'), /send your/);
+  const d = await chat('CUSTOMER_REFUSED', 'en');
+  assert.match(await d.say('no thanks'), /send your/);
+});
+
+test('an address in a region we do not know: the city is asked along with the yes', async () => {
+  const c = await chat('ADDRESS_ISSUE', 'en');
+  assert.match(await c.say('Vill- Rampur, Post- Belhar, near primary school, 272270'), /Is this correct[^]*city or town/); // no house number asked in a village
+  assert.match(await c.say('Basti'), /Basti, 272270/);
+  await c.say('yes');
+  assert.equal(c.s.address.city, 'Basti');
+  const d = await chat('ADDRESS_ISSUE', 'en');
+  assert.match(await d.say('Rose Garden Bandra 400050'), /house or flat number/); // the old house is not kept in silence
+  await d.say('22 palm grove'); await d.say('near market');
+  assert.match(await d.say('no wait its 24 palm grove'), /24 palm grove/);
+});
+
+test('a chat the feed opened can be used for a test, but not one a customer is in', async () => {
+  const awb = mock.add('CUSTOMER_NOT_REACHABLE', 'en'), a = await start('pilot', 'tms_same', awb);
+  assert.equal((await start('eval', 'tms_same', awb)).id, a.id);
+  assert.equal((await detail(a.id)).source, 'eval');
+  await receive(a.id, 'hi');
+  await assert.rejects(start('demo', 'tms_same', awb), { status: 409 });
 });
