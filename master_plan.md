@@ -29,6 +29,7 @@ The courier's system is the **TMS** (transport management system). We talk to it
 | `lib/app.js` | Match web addresses to the functions above |
 | `lib/db.js` | The database tables |
 | `lib/brands.js` | Settings for each brand |
+| `lib/util.js` | Dates, slots, masking and logs, used by the others |
 
 ## 3. What we learned by testing the TMS first
 
@@ -50,7 +51,7 @@ The docs are short, so we sent it requests and watched. Each finding changed the
 **Chose:** rules read every message. The model is asked only when the rules are unsure.
 **Why:** most messages are simple ("kal shaam ko aana"). Rules are instant, free, and give the same answer every time. The service also keeps working when the model is down.
 **Turned down:** the model for everything. It is slower, costs money on every message, and free plans have small limits.
-**The price:** the word lists in `parse.js` need care, and new phrasing is often missed. On 24 messages written after the code was finished, rules alone got 15 right. So the model is not a nice extra: it is what handles people who write in their own way.
+**The price:** the word lists in `phrases.js` need care, and new phrasing is often missed. On 24 messages written after the code was finished, rules alone got 15 right. So the model is not a nice extra: it is what handles people who write in their own way.
 
 ### D1b. A list of AI models, tried in order
 **The problem:** the free Groq plan gave us 100 requests a day for each model. On the first try two models had none left.
@@ -72,7 +73,7 @@ The docs are short, so we sent it requests and watched. Each finding changed the
 **Why:** Legal said so twice.
 **What we did first, and why it was wrong:** we hid only the parts we recognised as private. A reviewer wrote "give it to my neighbour Ramesh Verma" and the name went straight through, because we did not know it was a name. Listing what is *allowed* is safer than listing what is *forbidden*: something new is hidden by default.
 **A second mistake:** Tamil words take endings, so we allowed any word that *started* like a known one. Names such as மணிகண்டன் start with மணி ("o'clock") and went through. Now the rest of the word must be a real ending too.
-**The price:** the model sees less. It still got 24 of 24 on our hardest set.
+**The price:** the model sees less. It still got 24 of 24 on our hardest set, on an earlier version of the code.
 
 ### D4. Nothing is written until the customer says yes
 **Why:** a wrong day wastes a courier trip. Repeating it back catches our mistakes too: if we misread "parso", the customer sees the date and corrects it.
@@ -189,6 +190,27 @@ Ten wrong passwords locked out everyone in the same office, even people who were
 ### D30. The phrases have their own file
 `parse.js` held lines of 1,400 characters, and nobody could explain it out loud. The lists are now in `phrases.js`, one meaning each. The move was checked by reading 1,216 messages with the old and the new code: no difference.
 
+### D31. We only change the TMS again if the wish is really new
+**Problem:** the customer said yes, the TMS was down, and then they wrote "no, wait". The booking still went out a minute later.
+**Now:** a "no" or a different wish takes back what is still waiting. If we had already tried to send it, we look at the shipment first, because it may have got through.
+**What it does not cover:** if the TMS already took it, a "no" does not undo a booking. We tell the customer what is booked and ask for another day.
+
+### D32. Our own mistakes are not the TMS saying no
+If our database hiccuped in the middle of a write, we marked the update as refused, and nobody tried again. Now only an answer from the TMS can refuse an update. Anything else leaves it waiting, and the background run sends it with the same key.
+
+### D33. Ask for the town once, then move on
+The TMS keeps the old city if we send none, so a new pincode in Rajasthan could sit next to "Mumbai". We first made the customer name the town before a yes counted. Our own test chats then went round in circles: people answered "yes" again and again.
+**Now:** the village or post office in the address is used as the town. If there is none, we ask once. After that a yes is a yes, and the desk is asked to check the town. The courier goes by the pincode, so a missing town is a smaller problem than a customer who gives up.
+
+### D34. The desk's list has an order people can explain
+First customers who are waiting for an answer, then chats that need a person, oldest first. Customers who only went quiet come after those who asked for someone. The label shows how long ("Needs desk · 5 h"). "Mark as handled" clears a chat where nothing can be sent any more, such as after a STOP.
+
+### D35. A bus stop is not STOP
+Widening the STOP words made "in front of the metro stop", in Hindi and Tamil, an opt-out. That silences a customer for good, so it is worse than missing one odd phrase. Now the word next to a bus or metro, or followed by "in front of", is a place. We test both sides: 148 ways to say stop, and 74 messages that only look like it.
+
+### D36. Background work every 15 minutes
+Every 5 minutes would keep a free Neon database awake all day and use up its 100 hours in about 17 days. The link has to stay up until 31 January. Every 15 minutes lets it sleep, and a first message still goes out within the 30-minute goal. A real pilot should pay for the database and go back to 5.
+
 ## 5. What was built, in order
 
 1. Read the brief, tested the TMS, wrote down its traps.
@@ -200,7 +222,7 @@ Ten wrong passwords locked out everyone in the same office, even people who were
 7. Tests with a stand-in AI model that prove no personal data is sent to it.
 8. Connected a free Groq model, wrote the 24 new messages, fixed what they showed.
 9. Asked five reviewers (AI agents, each with one job) to score the project and try to break it. See below.
-10. Fixed what they found, asked them again, and fixed that too. Then a third time.
+10. Fixed what they found, asked them again, and fixed that too. Then a third and a fourth time.
 
 ## 6. What the reviewers found
 
@@ -246,6 +268,24 @@ New reviewers, new messages. They scored the version from the second round's fix
 | Walkthrough | 6 of 10 | 6.5 of 10 | 6.5 of 10 | `parse.js` cannot be explained line by line | D30 |
 
 The conversation score went down because each round used new, harder messages: 142 of their 154 chats ended right before the fixes. With the fixes, all 154 do. That is the honest lesson: a list of phrases never covers the next customer, so the rules must admit when they are unsure and ask the model or the customer.
+
+### Fourth round
+
+New reviewers and new messages again. They scored the version from the third round's fixes, before the fixes below.
+
+| Reviewer | First | Second | Third | Fourth | The worst thing they found this time | What we did |
+|---|---|---|---|---|---|---|
+| TMS and write-back | 18 of 30 | 23 of 30 | 24 of 30 | 25 of 30 | A "no" did not stop a booking that was still waiting; our own error counted as a refusal | D31, D32 |
+| Conversation | 13 of 20 | 14.5 of 20 | 14 of 20 | 14 of 20 | "108 nahi 110 likho" kept both house numbers; a wrong city next to a new pincode | House numbers, D33 |
+| Safety | 5.5 of 10 | 6 of 10 | 7 of 10 | 7 of 10 | "Tomorrow evening and stop" was not a STOP; 35 of 54 desk promises went out without a warning | D35, wider lists. All 54 are now stopped or questioned |
+| Console | 9.5 of 15 | 11 of 15 | 12.5 of 15 | 12 of 15 | A chat with a STOP stayed in the desk's queue for ever; no order in the queue | D34, clearer labels, a phone screen that always has a way back |
+| Discovery | 7 of 10 | 8.5 of 10 | 8.5 of 10 | 8 of 10 | "95% in 30 minutes" cannot hold at night | Corrected, with two other numbers |
+| Engineering | 9 of 15 | 10.5 of 15 | 11.5 of 15 | 12 of 15 if deployed, 9 today | The free database would run out after about 17 days; thin tests | Background work every 15 minutes, 16 tests |
+| Walkthrough | 6 of 10 | 6.5 of 10 | 6.5 of 10 | 7 of 10 | `respond()` is long and hard to explain | Not changed |
+
+- Before the fixes, 143 of 174 new chats ended right (82%). That is the number to expect on new messages with the AI model off.
+- After the fixes we replayed all 962 test chats from the four rounds: 953 end as the reviewer wanted. In the others, mostly, the reviewer's script stops one "yes" early or spells the same address another way. In two, the message also asks for no more messages, and we let STOP win on purpose (D24).
+- One reviewer planted 22 bugs in the code, one at a time. Our tests noticed 6. The 16 that slipped through now each have a test. We planted them again to check, and all 16 were caught.
 
 Nobody has scored this version.
 

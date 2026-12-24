@@ -24,12 +24,13 @@ Node.js without a framework, Postgres, and plain HTML pages. `lib/app.js` is one
 2. **Lock.** `withLock` lets one message per conversation through at a time, using a row in Postgres, so it also works across servers. A second message waits up to 110 seconds, which is longer than the first can take, so a STOP sent while the TMS hangs still counts. The lock expires after 200 seconds if a server dies, and a server only releases its own lock.
 3. **Read.** `parse()` finds language, day, slot, address and intent with rules. It returns `sure: false` when it is guessing: two days in one message, an "if", or several words it does not know.
 4. **Ask the model, only if unsure.** `classify()` sends masked text and gets back labels, a date and a slot. Code checks each field, and if the rules also found one clear day, the rules' day is used. A message with "stop" in it is never taken as a yes, whatever the model says. `LLM_MODEL` is a list: if one model refuses, the next is asked, for 12 seconds in total. If all fail, the rules' best guess is used.
-5. **Safety first.** STOP wins over anything else in the message: "Who is this? STOP" and "come tomorrow. STOP" are both STOP. If the same message also asked for a delivery, the desk is told, because we may not write back. The one exception is a STOP with a limit in it, such as "don't text me before 10, come tomorrow": we carry on and repeat how to stop. If a person from the desk owns the chat, the agent stays quiet.
+5. **Safety first.** STOP wins over anything else in the message: "Who is this? STOP" and "come tomorrow. STOP" are both STOP. If the same message also asked for a delivery, the desk is told, because we may not write back. The one exception is a request with a limit in it, such as "don't text me before 10, come tomorrow": we carry on and repeat how to stop. A bus stop in an address is not a STOP. A STOP counts even when the chat is over its message limit. If a person from the desk owns the chat, the agent stays quiet.
 6. **Draft.** A word like "subah" (morning) decides the part of the day; a bare "8 baje" (8 o'clock) never overrules it. What the customer asked for is merged into `draft`. Days are checked against the TMS rules, and pincodes against the pincode endpoint. If the brand does not allow the agent to do this, the chat goes to the desk.
 7. **Confirm.** When nothing is missing, the whole draft is repeated back. Nothing has been written yet.
+   If we do not know the town of a new pincode, a village or post office named in the address is used, or else we ask for it once. If the customer still only says yes, we save the address and the desk is asked to check the town.
 8. **Write.** On a yes, `decide()` saves each change and sends it. `announce()` then tells the customer what really happened: done, waiting, or refused.
 
-If the server dies between 1 and 8, the customer's message is waiting without an answer. After 5 minutes the chat goes to the desk.
+If the server dies between 1 and 8, the customer's message is waiting without an answer. The first background run after 5 minutes hands the chat to the desk. A STOP is different: the customer is silent from that moment, and `/api/tick` tells the TMS if we had not yet.
 
 ## Writing exactly once
 
@@ -38,7 +39,8 @@ The TMS sometimes saves a write and loses the reply. Tests on the sandbox also s
 - Each decision gets a row in `writes`, saved **before** the call. Its id is the idempotency key. If one yes means two changes, both rows are saved in one statement.
 - Retries of that decision reuse the key, so the TMS applies it once.
 - A new decision gets a new row and a new key, so a real change is never swallowed. This is why the key is not a hash of the day and slot: Friday → Saturday → Friday would reuse the first key and stay on Saturday.
-- A new decision cancels an older one that is still waiting. If the desk books Friday while Thursday is stuck, Thursday is not sent again.
+- A new decision cancels an older one that is still waiting. If the desk books Friday while Thursday is stuck, Thursday is not sent again. A "no" or a change of mind from the customer does the same: the waiting update is taken back before anything new is agreed.
+- Only an answer from the TMS can mark an update as refused. If our own code or database fails in between, the row stays `pending` and is tried again.
 - The TMS may have taken the cancelled one without telling us. So if this chat asked for the same kind of change before, we read the shipment first, and send nothing if it already shows what we want.
 - STOP is sent before anything else that is waiting, so a stuck booking cannot hold it up. An address is sent before its day.
 - A slot that is over by the time of the retry is not booked. The customer is asked for another.
@@ -46,11 +48,11 @@ The TMS sometimes saves a write and loses the reply. Tests on the sandbox also s
 - If our copy already shows the wanted result, we read the shipment once to be sure, and then send nothing.
 - If the TMS refuses an address, the day saved with it is not booked. Otherwise the courier would go to the old address.
 - If retries run out, the row stays `pending` and the customer is told. `/api/tick` sends it again with the same key and tells the customer the result. If the customer writes first, we try again right then.
-- If the customer has asked for something newer while the old update was waiting, we tell them what was booked and ask about the newer wish again. It is not lost. Updates with the fewest tries go first, so one broken shipment cannot block the others.
+- If the customer has asked for something newer while the old update was waiting, we tell them what was booked and ask about the newer wish again. Updates with the fewest tries go first, so one broken shipment cannot block the others.
 
 ## Rate limit
 
-30 calls a minute per key. The budget is a row in Postgres because several server instances share it: 8 calls at once, then one every 2.7 seconds. 8 + 60 ÷ 2.7 = 30, so no minute goes over. On a 429 every instance waits for `Retry-After`. Reading the feed and first messages only use calls while at least half of the burst is free, so a customer who is chatting does not queue behind them. When many chats start at once they may queue at most 30 seconds ahead, so a "yes" still gets its turn.
+30 calls a minute per key. The budget is a row in Postgres because several server instances share it: 8 calls at once, then one every 2.7 seconds. 8 + 60 ÷ 2.7 = 30, so no minute goes over. On a 429 every instance waits for `Retry-After`. Reading the feed and first messages only use calls while at least half of the burst is free, so a customer who is chatting does not queue behind them. When many chats start at once they may queue at most 15 seconds ahead, so a "yes" still gets its turn.
 
 ## Background work
 
@@ -97,5 +99,6 @@ Names, phones and addresses are stored in our own database, because the desk nee
 - The timeline shows what we did. Changes someone makes directly in the TMS show up only as the new shipment state.
 - Other languages get English.
 - An address with no commas and no familiar words may be split in the wrong place. The confirm step shows it to the customer.
-- If a new pincode is in another region and we do not know its city, we ask for it together with the yes. If the customer only says yes, the TMS keeps its old city next to the new pincode.
+- We know the cities of about 50 pincode areas. Elsewhere the town comes from the address or the customer. If they do not name it, the TMS keeps its old city next to the new pincode until the desk corrects it.
+- The rules find what a message means from word lists. On messages nobody had tried before they were right in 82% of chats. The AI model is there for the rest.
 - "Ruk jao" (wait, or stop) alone is not taken as STOP.

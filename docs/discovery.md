@@ -34,15 +34,15 @@ The desk (40 people, led by Fatima) copies each failure to a spreadsheet and pho
 | Customers reached | 35% | above 60% | Wrote back ÷ first messages sent |
 | Re-attempt success | unknown | above 70% | Delivered ÷ re-attempts the agent booked |
 | Median time to resolve | unknown | under 2 hours | First message to TMS update |
-| Contacted in 30 minutes | unknown | 95% | Failure to first message, shown in the console |
-| Double bookings | has happened | 0 | Same AWB on two courier runs |
-| Cost per rescue | unknown | below ₹10 | Message and AI fees ÷ rescues. ₹0.3 to ₹0.5 on invented chats at assumed prices, so expect more |
+| Contacted in 30 minutes | unknown | 95% in the daytime | Failure to first message. 45% fail between 9 pm and 8 am; with quiet hours those wait until 9 am |
+| Double bookings | has happened | 0 | Same AWB on two runs |
+| Cost per rescue | unknown | below ₹10 | Message and AI fees ÷ rescues. ₹0.3 to ₹0.5 on invented chats, so expect more |
 
-A **rescue** in the console means the customer agreed and the TMS booked it. The sandbox never reports deliveries, so the first two rows need courier data.
+A **rescue** in the console means the customer agreed and the TMS booked it. The sandbox never reports deliveries, so RTO rate and re-attempt success need courier data.
 
 **Week 1, I would watch:** reply rate by language, bookings really delivered, wrong bookings, opt-outs per 100 chats, and why the desk took chats over.
 
-**Capacity:** the pilot has about 400 failures a day, about 30 in the busiest hour. A rescue takes about 4 TMS calls and one key allows 30 a minute, so about 400 an hour. First messages are sent about 30 per run, 12 runs an hour.
+**Capacity:** the pilot has about 400 failures a day, about 30 in the busiest hour. A rescue takes about 4 TMS calls and one key allows 30 a minute, so about 300 an hour. First messages are sent about 30 per run, 4 runs an hour.
 
 ## Scope
 
@@ -51,9 +51,9 @@ A **rescue** in the console means the customer agreed and the TMS booked it. The
 **Out:**
 
 - **Real WhatsApp numbers:** they need Meta's approval, which we do not control. The web chat uses the same agent.
-- **Voice calls:** a bonus that costs money per call. Chat has to work first.
+- **Voice calls:** chat has to work first.
 - **Refunds, discounts, damaged goods:** the brand owns these. Damage goes to the desk.
-- **Quiet hours and named logins:** needed before real customers, not for a demo on made-up data.
+- **Quiet hours and named logins:** needed before real customers.
 
 ## Risks
 
@@ -63,8 +63,6 @@ A **rescue** in the console means the customer agreed and the TMS booked it. The
 | Wrong day booked | The date is repeated in words and needs a yes |
 | Someone promises money | The agent only sends fixed sentences. A plain promise typed by the desk is not sent; a doubtful one needs a second click and is recorded |
 | Personal data reaches an AI provider | Only words from our own lists leave our server. A name made of ordinary words could still pass |
-| TMS is down | The booking waits and is sent again. The customer is told it is pending |
-| We measure agreement, not delivery | We say so, and need delivery data before claiming RTO results |
 
 ## Questions for Dellivery
 

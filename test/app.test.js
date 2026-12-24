@@ -1,6 +1,7 @@
 // The HTTP layer, the console and the background jobs, tested the way a browser or a cron would use them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mockTms } from './mock-tms.js';
 import { receive, send, start, withLock } from '../lib/agent.js';
@@ -9,6 +10,8 @@ import { saveBrand } from '../lib/brands.js';
 import { one, query } from '../lib/db.js';
 import { poll, tick } from '../lib/jobs.js';
 import { detail, list, withCost } from '../lib/ops.js';
+import { decide } from '../lib/writes.js';
+import * as tms from '../lib/tms.js';
 import { hash, istDay, isSunday, log } from '../lib/util.js';
 
 const mock = await mockTms();
@@ -63,6 +66,105 @@ test('the console and the cron need their secret, and guessing is limited', asyn
   assert.equal((await http('ops/list', { 'x-ops-token': token.replace(/^\d/, '9') })).status, 401);
   assert.equal((await http('ops/list', { 'x-ops-token': '1.' + token.split('.')[1] })).status, 401);
   await query(`delete from hits where key like 'password:%'`);
+  const old = Date.now() - 1000; // signed correctly, but its 12 hours are over
+  assert.equal((await http('ops/list', { 'x-ops-token': `${old}.${createHmac('sha256', 'open sesame').update('desk:' + old).digest('hex')}` })).status, 401);
+  assert.equal((await http('tms/webhook', { body: { awb: 'X' } })).status, 401);
+});
+
+test('health says whether an AI model is set up', async () => {
+  assert.deepEqual(await http('health'), { status: 200, ok: true, model: false });
+});
+
+test('demo chats are limited per visitor, and STOP counts even over the message limit', async () => {
+  process.env.TMS_API_KEY = 'tms_demo_limit';
+  const window = Math.floor(Date.now() / 3600000), who = hash('127.0.0.1');
+  await query(`insert into hits (key,n) values ($1, 10), ($2, 10)`, [0, 1].map((n) => `demo:${who}:${window + n}`));
+  assert.equal((await http('demo', { body: {} })).status, 429);
+  delete process.env.TMS_API_KEY;
+  const c = await chat('CUSTOMER_NOT_REACHABLE', 'demo');
+  await query(`insert into hits (key,n) values ($1, 40), ($2, 40)`, [0, 1].map((n) => `chat:${c.id}:${Math.floor(Date.now() / 60000) + n}`));
+  assert.equal((await http('chat/' + c.id, { body: { text: 'STOP' } })).status, 200);
+  assert.equal(c.s.opted_out, true);
+});
+
+test('two background runs never work at the same time', async () => {
+  await query(`delete from settings where key='tick'`);
+  const both = await Promise.all([tick(), tick()]);
+  assert.equal(both.filter((r) => r.skipped).length, 1);
+});
+
+test('the desk: messages must be text, a pincode we do not serve is refused, and a finished chat can leave the queue', async () => {
+  const c = await chat();
+  assert.equal((await desk(`conv/${c.id}/message`, { text: {} })).status, 400);
+  const r = await desk(`conv/${c.id}/action`, { action: 'address', line1: '9 Hill Road', pincode: '560001' });
+  assert.equal(r.status, 400); assert.match(r.error, /do not deliver/);
+  assert.deepEqual(c.did(), []);
+  await c.say('come tomorrow evening. STOP');
+  assert.ok((await detail(c.id)).needs_human);
+  await desk(`conv/${c.id}/handled`, {});
+  assert.equal((await detail(c.id)).needs_human, null);
+});
+
+test('the queue: a customer who asked for a person comes before one who went quiet, the oldest first', async () => {
+  const brand = 'Queue', [quiet, second, first] = [await chat(undefined, 'eval', { brand }), await chat(undefined, 'eval', { brand }), await chat(undefined, 'eval', { brand, customer: { name: 'Meera Iyer', phone: '9000000001', preferred_language: 'en' } })];
+  await query(`update conversations set needs_human='No reply after a reminder' where id=$1`, [quiet.id]);
+  await query(`insert into events (conv,kind,at) values ($1,'sent_to_desk', now() - interval '9 hours')`, [quiet.id]);
+  for (const c of [first, second]) await c.say('I want to talk to a person');
+  await query(`update events set at = at - interval '3 hours' where conv=$1 and kind='sent_to_desk'`, [first.id]);
+  const { rows } = await list({ brand });
+  assert.deepEqual(rows.map((r) => r.id), [first.id, second.id, quiet.id]);
+  assert.ok(Date.now() - new Date(rows[0].desk_since) > 2.9 * 3600000);
+  assert.equal((await list({ brand, q: 'iyer meera' })).shown, 1);
+  assert.equal((await list({ brand, state: 'done' })).metrics.contacted, 3); // "resolved only" must not change the rates
+});
+
+test('a return cancels every update that is still waiting', async () => {
+  const c = await chat(), row = await one('select * from conversations where id=$1', [c.id]);
+  await query(`insert into writes (conv,action,payload) values ($1,'reattempt',$2::jsonb)`, [c.id, JSON.stringify({ date: GOOD, slot: 'evening' })]);
+  row.deadline = Date.now() + 20000;
+  await decide(row, [['rto', { reason: 'test' }]]);
+  assert.deepEqual(c.did(), ['rto']);
+});
+
+test('reading the feed leaves room for a customer who is chatting', async () => {
+  const key = process.env.TMS_API_KEY = 'tms_spare';
+  await Promise.all(Array.from({ length: 6 }, () => tms.findNdr(key, 'none'))); // 2 of the 8 quick calls are left
+  const feed = poll();
+  await new Promise((r) => setTimeout(r, 300));
+  const from = Date.now();
+  await Promise.all([tms.findNdr(key, 'none'), tms.findNdr(key, 'none')]);
+  const waited = Date.now() - from;
+  const free = setInterval(() => query('delete from rate').catch(() => {}), 50);
+  try { await feed; } finally { clearInterval(free); delete process.env.TMS_API_KEY; }
+  assert.ok(waited < 1500, `the customer waited ${waited} ms`);
+});
+
+test('a server that lost its lock does not free the lock of the next one', async () => {
+  const c = await chat();
+  await withLock(c.id, async () => { await query(`update conversations set locked_until = now() + interval '100 seconds' where id=$1`, [c.id]); }); // ours ran out, another server took over
+  assert.ok((await one('select locked_until from conversations where id=$1', [c.id])).locked_until);
+  await query('update conversations set locked_until=null where id=$1', [c.id]);
+});
+
+test('a wrong number brings in a person, and nothing is written', async () => {
+  const c = await chat();
+  await c.say('wrong number');
+  assert.match((await detail(c.id)).needs_human, /wrong number/);
+  assert.deepEqual(c.did(), []);
+});
+
+test('an address is sent before its day, whatever order they were saved in', async () => {
+  const c = await chat(), row = await one('select * from conversations where id=$1', [c.id]);
+  row.deadline = Date.now() + 20000;
+  await decide(row, [['reattempt', { date: GOOD, slot: 'evening' }], ['address', { line1: '9 Hill Road', landmark: '', city: 'Mumbai', pincode: '400050' }]]);
+  assert.deepEqual(c.did(), ['address', 'reattempt']);
+});
+
+test('a STOP that was never saved for the TMS is still sent later', async () => {
+  const c = await chat();
+  await query(`update conversations set state='opted_out' where id=$1`, [c.id]);
+  await runTick();
+  assert.equal(c.s.opted_out, true);
 });
 
 test('a booking by the desk replaces a waiting one, and the customer is told', async () => {
@@ -87,6 +189,7 @@ test('if the TMS refuses the waiting address, the day is not booked for the old 
   mock.unserviceable.delete('400022');
   assert.match(reply, /400022/);
   assert.deepEqual(c.did(), []);
+  assert.equal((await one(`select count(*)::int as n from writes where conv=$1 and status='pending'`, [c.id])).n, 0); // or the next background run would book it
   await c.say('400021');
   await c.say('yes');
   assert.deepEqual(c.did(), ['address', 'reattempt']);
@@ -290,7 +393,8 @@ test('a chat that was taken over and forgotten goes back to the desk', async () 
 
 test('two people saving different brand settings keep both, and money cannot hide in an address', async () => {
   await Promise.all([saveBrand('Both', { tone: 'formal' }), saveBrand('Both', { auto_contact: false })]);
-  const b = await saveBrand('Both', { languages: [] });
+  await assert.rejects(saveBrand('Both', { languages: [] }), /at least one language/);
+  const b = await saveBrand('Both', { languages: ['en'] });
   assert.deepEqual([b.tone, b.auto_contact, b.languages, b.actions.length], ['formal', false, ['en'], 4]);
   const c = await chat();
   assert.equal((await desk(`conv/${c.id}/action`, { action: 'address', line1: '12, Rs 500 back guaranteed', pincode: '400021' })).status, 400);
@@ -390,6 +494,7 @@ test('old failures are listed but not messaged, and earlier pages of the feed ar
 
 test('the numbers: cost counts reminders, and the median time is from first message to booking', async () => {
   assert.equal(withCost({ templates: 4, tokens_in: 0, tokens_out: 0, rescued: 2 }, { WHATSAPP_TEMPLATE_INR: '1' }).cost_per_rescue, 2);
+  assert.equal(withCost({ templates: 0, tokens_in: 1e6, tokens_out: 0, rescued: 1 }, { LLM_USD_PER_M_IN: '1', INR_PER_USD: '90' }).cost_per_rescue, 90);
   const brand = 'Timing', c = await chat(undefined, 'eval', { brand });
   await c.say(`${WHEN} evening`); await c.say('yes');
   await query(`update conversations set contacted_at = resolved_at - interval '10 minutes', reminded_at = now() where id=$1`, [c.id]);
@@ -422,14 +527,15 @@ test('STOP also holds for an order that comes later, and the TMS hears about it'
 
 test('a second failure for another reason gets the question that fits, unless the customer is in the middle of something', async () => {
   const key = process.env.TMS_API_KEY = 'tms_reason', hook = (awb) => http('tms/webhook', { authorization: 'Bearer cron', body: { awb } });
-  for (const [first, sent] of [[null, 2], [`${WHEN} evening`, 3]]) {
+  // Nothing said yet: ask for the address. A day alone: ask for the address too, and keep the day. An address already given: stay quiet.
+  for (const [first, sent] of [[null, 2], [`${WHEN} evening`, 4], ['9 Hill Road, 400021', 3]]) {
     const awb = mock.add('CUSTOMER_NOT_REACHABLE', 'en'), { id } = await start('pilot', key, awb);
     if (first) await receive(id, first);
     Object.assign(mock.shipments.get(awb).ndr, { ndr_id: 'NDRr' + sent, reason_code: 'ADDRESS_ISSUE', attempt_no: 2, attempted_at: new Date(Date.now() + 1000).toISOString() });
     await hook(awb);
     const d = await detail(id);
     assert.deepEqual([d.reason, d.messages.length], ['ADDRESS_ISSUE', sent]);
-    if (!first) assert.match(d.messages.at(-1).text, /address has a problem/);
+    if (sent !== 3) assert.match(d.messages.at(-1).text, /address has a problem/);
   }
   delete process.env.TMS_API_KEY;
 });

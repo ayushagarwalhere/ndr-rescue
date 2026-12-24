@@ -18,6 +18,7 @@
 </form>
 
 <div id="app" hidden>
+  <a class="skip" href="#rows">Skip to the conversations</a>
   <div class="top">
     <h1>NDR Rescue</h1>
     <span id="live" class="error" role="status"></span>
@@ -26,7 +27,7 @@
   </div>
   <div class="tiles" id="tiles"></div>
   <p class="hint" id="counting"></p>
-  <details class="report"><summary>Results by reason and brand</summary><div id="report"></div></details>
+  <details class="report"><summary>Results by reason and brand, and what the numbers mean</summary><div><div id="report"></div><dl id="meanings"></dl></div></details>
   <form class="filters" id="filters">
     <input name="q" type="search" placeholder="AWB, name or phone" aria-label="Search by AWB, name or phone">
     <select name="state" aria-label="Status">
@@ -45,7 +46,7 @@
     <label><input type="checkbox" name="queue" value="1"> Needs the desk</label>
   </form>
   <div class="main">
-    <div id="rows"></div>
+    <div id="rows" tabindex="-1" role="region" aria-label="Conversations"></div>
     <section id="view" class="empty" tabindex="-1" aria-label="Conversation">Pick a conversation</section>
   </div>
 </div>

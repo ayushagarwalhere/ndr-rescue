@@ -291,9 +291,9 @@ test('a longer sentence with a "no" in it does not start a return', async () => 
   assert.match(await d.say('no thanks'), /send your/);
 });
 
-test('an address in a region we do not know: the city is asked along with the yes', async () => {
+test('an address in a region we do not know: the customer can still name another town', async () => {
   const c = await chat('ADDRESS_ISSUE', 'en');
-  assert.match(await c.say('Vill- Rampur, Post- Belhar, near primary school, 272270'), /Is this correct[^]*city or town/); // no house number asked in a village
+  assert.match(await c.say('Vill- Rampur, Post- Belhar, near primary school, 272270'), /Belhar, 272270/); // no house number asked in a village
   assert.match(await c.say('Basti'), /Basti, 272270/);
   await c.say('yes');
   assert.equal(c.s.address.city, 'Basti');
@@ -309,4 +309,59 @@ test('a chat the feed opened can be used for a test, but not one a customer is i
   assert.equal((await detail(a.id)).source, 'eval');
   await receive(a.id, 'hi');
   await assert.rejects(start('demo', 'tms_same', awb), { status: 409 });
+});
+
+test('the same question four times brings in a person', async () => {
+  const c = await chat('CUSTOMER_NOT_REACHABLE', 'en');
+  for (let i = 0; i < 4; i++) await c.say('yes');
+  assert.match((await detail(c.id)).needs_human ?? '', /same question/);
+});
+
+test('a house number alone keeps the street, and a correction keeps only the right number', async () => {
+  for (const [text, want] of [['flat 19', /19.*Civil Lines/], ['108 nahi 110 likho', /^110, Civil Lines/], ['change 108 to 110', /^110, Civil Lines/]]) {
+    const c = await chat('ADDRESS_ISSUE', 'en');
+    await c.say(text); await c.say('400013'); await c.say('no landmark'); await c.say('yes');
+    assert.match(c.s.address.line1, want, text);
+    assert.doesNotMatch(c.s.address.line1, /108/, text);
+  }
+});
+
+test('afternoon ends at 16:00', () => {
+  assert.equal(slotProblem('2026-12-24', 'afternoon', Date.parse('2026-12-24T16:30:00+05:30')), 'slot_passed');
+  assert.equal(slotProblem('2026-12-24', 'afternoon', Date.parse('2026-12-24T15:30:00+05:30')), null);
+});
+
+test('the town: a village names its own, otherwise it is asked once and never blocks the customer', async () => {
+  const v = await chat('ADDRESS_ISSUE', 'en');
+  assert.match(await v.say('Gram Rampur, Post Belhar, near the school, 272270'), /Belhar, 272270/);
+  await v.say('yes');
+  assert.equal(v.s.address.city, 'Belhar');
+  const c = await chat('ADDRESS_ISSUE', 'en');
+  await c.say('9 Station Road, near the temple, 272270');
+  assert.match(await c.say('yes'), /city or town/);
+  assert.deepEqual(c.writes(), []);
+  await c.say('yes');
+  assert.deepEqual(c.writes().map((w) => w.action), ['address']);
+  assert.match((await detail(c.id)).needs_human, /town/);
+  const named = await chat('ADDRESS_ISSUE', 'en');
+  await named.say('9 Station Road, near the temple, 272270'); await named.say('yes'); await named.say('Basti'); await named.say('yes');
+  assert.equal(named.s.address.city, 'Basti');
+});
+
+test('"yes" with a lower price agrees to nothing', async () => {
+  const c = await chat('COD_NOT_READY', 'en');
+  await c.say(`${EN[good]} evening`);
+  assert.match(await c.say('yes, final price 300?'), /discount|price|refund/i);
+  assert.deepEqual(c.writes(), []);
+});
+
+test('a "no" while the booking waits for the TMS takes it back', async () => {
+  const c = await chat('CUSTOMER_NOT_REACHABLE', 'en');
+  await c.say(`${EN[good]} evening`);
+  c.faults(Array(6).fill('500'));
+  await c.say('yes');
+  mock.faults = [];
+  await c.say('no, wait');
+  assert.deepEqual(c.writes(), []);
+  assert.equal((await one(`select count(*)::int as n from writes where conv=$1 and status='pending'`, [c.id])).n, 0);
 });

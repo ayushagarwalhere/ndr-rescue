@@ -49,6 +49,7 @@ test('a 429 makes every server that shares the key wait, not only the one that g
   while (mock.calls < 1) await new Promise((r) => setTimeout(r, 5));
   await new Promise((r) => setTimeout(r, 100));
   const t0 = Date.now();
-  await Promise.all([first, tms.findNdr(key, 'none')]);
+  await tms.findNdr(key, 'none'); // only this one is timed
   assert.ok(Date.now() - t0 >= 800, 'the second call waited too');
+  await first;
 });

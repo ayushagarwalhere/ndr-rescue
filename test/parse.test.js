@@ -145,3 +145,15 @@ test('a name that is an ordinary word is hidden after "my name is"', () => {
   assert.ok(!/May/.test(maskedMessage('my name is May, come tomorrow', {}, false)));
   assert.ok(!/மணி/.test(maskedMessage('என் பெயர் மணி, நாளை வாங்க', {}, false)));
 });
+
+test('words judges tried: days, landmarks and payment in everyday spelling', () => {
+  is('shanivaar 11 baje aa jana', { slot: 'morning' });
+  assert.equal(parse('shanivaar', { now: Date.parse('2026-12-24T04:00:00Z') }).date, '2026-12-26');
+  is('फ़ोन पे से कर दूँ?', { prepaid: true });
+  is('Makan no 56/2, Laxmi Nagar, 110092. Metro gate 3 ke paas', { address: { line1: 'Makan no 56/2, Laxmi Nagar', landmark: 'Metro gate 3', pincode: '110092' } }, true);
+  is('परीक्षा चल रही है, 26 के बाद', { address: undefined });
+  is('s.t.o.p', { stop: true });
+  for (const t of ['मुझे व्हाट्सएप मत करो', 'வாட்ஸ்அப் பண்ணாதீங்க', 'take my number off your list', 'band karo yaar', 'स्टॉप', 'ஸ்டாப்']) is(t, { stop: true });
+  for (const t of ['मेट्रो स्टॉप के सामने', 'பஸ் ஸ்டாப் எதிரில் வீடு', 'மெட்ரோ ஸ்டாப் பக்கத்தில், நாளை மாலை', 'व्हाट्सएप पर नहीं, फोन करो']) is(t, { stop: undefined }); // a bus stop is not STOP
+  is('online or cash both ok', { askPay: true });
+});

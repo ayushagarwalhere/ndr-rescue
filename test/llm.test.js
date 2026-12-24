@@ -15,6 +15,7 @@ const model = createServer(async (req, res) => {
   prompts.push(s);
   res.setHeader('connection', 'close');
   const reply = typeof answer === 'function' ? answer(s) : answer;
+  if (reply === 'hang') return; // keeps the connection open and says nothing
   if (reply === 'down') return res.writeHead(500).end('{}');
   res.end(JSON.stringify({ choices: [{ message: { content: typeof reply === 'string' ? reply : JSON.stringify(reply) } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }));
 });
@@ -86,3 +87,12 @@ test('a key without a model name leaves the rules in charge', () => withModel(as
 test('mask() hides phones, pincodes, emails and keys', () => {
   assert.equal(mask('call 91670 21521 or +91-98765 43210, pin 400 021, a@b.in, tms_abc123'), 'call [PHONE] or [PHONE], pin [NUMBER], [EMAIL], [KEY]');
 });
+
+test('a model that never answers is given up on, and the rules answer', () => withModel(async () => {
+  const c = await begin('CUSTOMER_REFUSED'), from = Date.now();
+  answer = 'hang'; process.env.LLM_TIMEOUT_MS = '500';
+  assert.equal((await receive(c.id, 'got a better one from the market instead')).length, 1);
+  assert.ok(prompts.length > 0, 'the model was asked');
+  delete process.env.LLM_TIMEOUT_MS;
+  assert.ok(Date.now() - from < 8000);
+}));

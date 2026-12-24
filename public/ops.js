@@ -42,6 +42,7 @@ async function api(path, body, password) {
 // ---------- signing in ----------
 let timers = [];
 function signOut(message = '') {
+  $('#brandsDialog').close(); // it would cover the sign-in form
   delete sessionStorage.token;
   token = undefined;
   timers.forEach(clearInterval);
@@ -55,7 +56,9 @@ $('#signOut').onclick = () => signOut();
 $('#login').onsubmit = async (e) => {
   e.preventDefault();
   const password = $('#password').value;
+  const before = who;
   who = $('#who').value.trim();
+  if (who !== before) { frame = null; drafts.clear(); } // someone else at the same screen: not their chat, not their words
   try {
     ({ token } = await api('ops/login', {}, password));
     sessionStorage.token = token; // the password itself is never stored
@@ -80,9 +83,13 @@ const filters = () => new URLSearchParams([...new FormData($('#filters')), ['lim
 $('#filters').oninput = () => { limit = 50; refresh(); };
 $('#filters').onsubmit = (e) => e.preventDefault();
 
+let asked = 0, shownAnswer = 0;
 async function refresh() {
+  const mine = ++asked;
   try {
     const data = await api('ops/list?' + filters());
+    if (mine < shownAnswer) return; // a slow answer to an older question
+    shownAnswer = mine;
     $('#live').textContent = '';
     fillFilters(data.options);
     drawTiles(data);
@@ -91,15 +98,18 @@ async function refresh() {
     if (open) await show();
   } catch (error) { $('#live').textContent = error.message; }
 }
-function fillFilters({ brands, reasons }) {
-  if ($('[name=brand]').options.length > 1) return;
-  for (const brand of brands || []) $('[name=brand]').append(h('option', { value: brand }, brand));
-  for (const reason of reasons || []) $('[name=reason]').append(h('option', { value: reason }, nice(reason)));
+function fillFilters({ brands, reasons, owners }) {
+  const add = (name, values, label = (x) => x) => {
+    const select = $(`[name=${name}]`), known = [...select.options].map((o) => o.value);
+    for (const value of values || []) if (!known.includes(value)) select.append(h('option', { value }, label(value)));
+  };
+  add('brand', brands); add('reason', reasons, nice); add('owner', owners);
 }
 
 function drawTiles({ metrics: m, options }) {
-  const source = $('[name=source]').selectedOptions[0].text;
-  $('#counting').textContent = `Counting: ${source.toLowerCase()}, ${$('[name=days]').selectedOptions[0].text.toLowerCase()}. Search and the owner filter do not change these numbers.`;
+  const chosen = (name) => $(`[name=${name}]`).selectedOptions[0].text;
+  const narrowed = ['reason', 'lang', 'brand'].filter((name) => $(`[name=${name}]`).value).map(chosen);
+  $('#counting').textContent = `Counting: ${[chosen('source'), chosen('days').toLowerCase(), ...narrowed].join(', ')}. Search, status and owner do not change these numbers.`;
   const tiles = [
     ['Customers waiting', m.waiting, 'Wrote to us and nobody has answered yet. Press to see only these', 'waiting'],
     ['Need the desk', m.needs_desk, 'The agent stopped and asked for a person. Press to see only these', 'queue'],
@@ -113,6 +123,7 @@ function drawTiles({ metrics: m, options }) {
     ['Cost per rescue', rupees(m.cost_per_rescue), 'Estimate: messages and AI, divided by rescued shipments. Desk time is not included. Pilot target: under ₹10'],
     ['Older backlog', options.backlog, 'Failures from before we started. Not contacted automatically'],
   ];
+  $('#meanings').replaceChildren(...tiles.flatMap(([name, , title]) => [h('dt', {}, name), h('dd', {}, title.replace(/ Press to see only these$/, ''))]));
   const focused = document.activeElement?.dataset?.filter;
   $('#tiles').replaceChildren(...tiles.map(([name, value, title, filter]) => {
     const tile = h(filter ? 'button' : 'div', { className: 'tile', title }, h('b', {}, String(value)), h('span', {}, name));
@@ -137,16 +148,16 @@ function drawReport(rows) {
 
 function tag(c) {
   if (c.waiting_since) return h('span', { className: 'tag bad' }, `Waiting ${duration(60 * minutesSince(c.waiting_since))}${c.owner ? ' · ' + c.owner : ''}`);
-  if (c.state === 'opted_out') return h('span', { className: 'tag' }, STATE.opted_out);
+  if (c.state === 'opted_out') return h('span', { className: 'tag' + (c.needs_human ? ' warn' : '') }, STATE.opted_out + (c.needs_human ? ', needs desk' : ''));
   if (c.owner && c.state !== 'done') return h('span', { className: 'tag warn' }, 'With ' + c.owner);
-  if (c.needs_human) return h('span', { className: 'tag warn' }, 'Needs desk');
+  if (c.needs_human) return h('span', { className: 'tag warn' }, 'Needs desk' + (c.desk_since ? ' · ' + duration(60 * minutesSince(c.desk_since)) : ''));
   // Green only when nothing is left to do: with the address fixed but no day booked, the customer still has to choose one.
   if (c.state !== 'done' && ['address', 'prepaid'].includes(c.outcome)) return h('span', { className: 'tag warn' }, OUTCOME[c.outcome] + ', no day yet');
   return h('span', { className: 'tag' + (OUTCOME[c.outcome] && c.outcome !== 'rto' ? ' good' : '') }, OUTCOME[c.outcome] || STATE[c.state]);
 }
 let drawnRows = '';
 function drawRows(rows, total) {
-  const key = JSON.stringify([rows, open, total, rows.map((r) => r.waiting_since && minutesSince(r.waiting_since))]);
+  const key = JSON.stringify([rows, open, total, rows.map((r) => minutesSince(r.waiting_since || r.desk_since || Date.now()))]);
   if (key === drawnRows) return;
   drawnRows = key;
   const box = $('#rows'), scroll = box.scrollTop, focused = document.activeElement?.dataset?.id;
@@ -162,8 +173,8 @@ function drawRows(rows, total) {
     }),
     ...(rows.length ? [] : [h('p', { className: 'count' }, 'No conversations match these filters.')]),
     ...(rows.length < total && rows.length < 500 ? [h('button', { className: 'plain more', onclick: () => { limit += 100; refresh(); } }, 'Show more')] : []));
+  if (focused) box.querySelector(`[data-id="${focused}"]`)?.focus({ preventScroll: true });
   box.scrollTop = scroll;
-  if (focused) box.querySelector(`[data-id="${focused}"]`)?.focus();
 }
 function choose(id) {
   if (id !== open) history.pushState(null, '', id ? '#' + id : location.pathname); // so the phone's Back button returns to the list
@@ -173,10 +184,18 @@ function choose(id) {
 window.onpopstate = () => { if (token) openChat(location.hash.slice(1)); };
 function openChat(id) {
   open = id;
-  if (!id) { frame = null; $('#view').className = 'empty'; $('#view').replaceChildren('Pick a conversation'); }
+  if (!id) empty('Pick a conversation');
+  else if (frame?.id !== id) empty('Loading…', true);
   document.body.classList.toggle('chatting', Boolean(id)); // on a phone: show the chat instead of the list
   drawnRows = '';
   refresh();
+}
+
+// On a phone this can fill the screen, so it always has a way back.
+function empty(text, back = false) {
+  frame = null;
+  $('#view').className = 'empty';
+  $('#view').replaceChildren(h('p', { role: 'status' }, text), ...(back ? [h('button', { className: 'plain back', onclick: () => choose('') }, 'Back')] : []));
 }
 
 // ---------- one conversation ----------
@@ -190,12 +209,12 @@ async function show() {
   try { c = await api('ops/conv/' + id); } catch (error) {
     if (id !== open) return;
     if (frame?.id === id) frame.error.textContent = error.message; // keep what is on the screen, and any half-filled form
-    else { frame = null; $('#view').className = 'empty'; $('#view').replaceChildren(error.message); }
+    else empty(error.message, true);
     return;
   }
   if (id !== open) return;
   if (frame?.id !== id) frame = buildFrame(id);
-  if (frame.error.textContent === OFFLINE) frame.error.textContent = '';
+  if (frame.error.textContent === OFFLINE || (frame.error.textContent === SAVED && !c.draft.waiting)) frame.error.textContent = '';
   const key = JSON.stringify(c);
   if (frame.key === key) return;
   // Follow new messages, but do not pull someone down who is reading older ones.
@@ -211,13 +230,14 @@ async function show() {
 }
 function buildFrame(id) {
   const part = (className, tagName = 'div', props = {}) => h(tagName, { className, ...props });
-  const f = { id, head: part('head'), talk: part('bubbles', 'div', { tabIndex: 0 }), note: part('note-line', 'p'), error: part('error', 'p', { role: 'alert' }), reply: part('replybox'), shipment: part(''), form: part(''), timeline: part('') };
+  const f = { id, head: part('head'), talk: part('bubbles', 'div', { tabIndex: 0, role: 'log', 'aria-label': 'Messages' }), note: part('note-line', 'p'), error: part('error', 'p', { role: 'alert' }), reply: part('replybox'), shipment: part(''), form: part(''), timeline: part('') };
   $('#view').className = '';
   $('#view').replaceChildren(
     h('div', { className: 'talk' }, f.head, f.talk, h('div', {}, f.note, f.error, f.reply)),
     h('div', { className: 'side' }, f.shipment, f.form, f.timeline));
   return f;
 }
+const SAVED = 'The TMS is slow. This is saved and will be sent again automatically.';
 // Runs one desk action, with the button disabled meanwhile, and shows any error next to the chat.
 async function run(verb, body = {}, button) {
   const { id, error: message } = frame; // someone may open another chat before the answer comes
@@ -227,7 +247,7 @@ async function run(verb, body = {}, button) {
   try {
     const answer = await api(`ops/conv/${id}/${verb}`, body);
     if (answer.result === 'check') return confirm(answer.why + '\n\nSend it anyway? Your name is saved with it.') ? await run(verb, { ...body, sure: true }) : false;
-    if (answer.result === 'pending') message.textContent = 'The TMS is slow. This is saved and will be sent again automatically.';
+    if (answer.result === 'pending') message.textContent = SAVED;
     return true;
   } catch (error) { message.textContent = error.message; return false; } finally {
     if (button) button.disabled = false;
@@ -245,13 +265,18 @@ function drawHead(c) {
     h('div', { className: 'acts' },
       c.state === 'new' && button('Start the chat', 'contact'),
       c.state !== 'new' && !mine && !over && button(c.owner ? 'Take over from ' + c.owner : 'Take over', 'takeover'),
+      over && c.needs_human && button('Mark as handled', 'handled'),
       (mine || (!c.owner && c.needs_human)) && !over && c.state !== 'new' && button('Give back to agent', 'release', 'plain'),
       c.source !== 'eval' && h('a', { href: (c.source === 'pilot' ? '/chat?view#' : '/chat#') + c.id, target: '_blank' }, 'Customer view')));
   frame.note.textContent = c.needs_human || '';
 }
 function drawTalk(c) {
   const NAME = { ops: 'Desk · ', agent: 'Agent · ', customer: '' };
-  frame.talk.replaceChildren(...c.messages.map((m) =>
+  // Only what is new is added, so a screen reader reads out the new message and not the whole chat again.
+  const drawn = frame.drawn ?? 0;
+  if (!drawn) frame.talk.replaceChildren();
+  frame.drawn = c.messages.length;
+  frame.talk.append(...c.messages.slice(drawn).map((m) =>
     h('div', { className: 'b ' + { customer: '', ops: 'me ops', agent: 'me' }[m.who] }, m.text, h('small', {}, NAME[m.who] + when(m.at)))));
   if (!c.messages.length) frame.talk.append(h('div', { className: 'note' }, 'No messages yet'));
 }
@@ -261,16 +286,16 @@ function drawReply(c) {
     frame.replyKind = kind;
     const text = { stopped: 'This customer said STOP and cannot be messaged.', new: 'Start the chat to send the first message.', other: `${c.owner} is answering this customer.` }[kind];
     frame.reply.replaceChildren(text ? h('p', {}, text) : h('form', { className: 'reply', onsubmit: sendReply },
-      h('input', { name: 'text', value: drafts.get(c.id) || '', oninput: (e) => drafts.set(c.id, e.target.value), 'aria-label': 'Reply to customer', required: true, maxLength: 1000, autocomplete: 'off' }), h('button', {}, 'Send')));
+      h('textarea', { name: 'text', rows: 2, value: drafts.get(c.id) || '', onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit(); } }, oninput: (e) => drafts.set(c.id, e.target.value), 'aria-label': 'Reply to customer', required: true, maxLength: 1000, autocomplete: 'off' }), h('button', {}, 'Send')));
   }
-  const input = frame.reply.querySelector('input');
+  const input = frame.reply.querySelector('textarea');
   if (input) input.placeholder = c.owner === who ? 'Reply to customer' : 'Replying takes over from the agent';
 }
 async function sendReply(e) {
   e.preventDefault();
   const input = e.target.elements.text, sent = input.value, id = frame.id;
   // Cleared only if nothing more was typed while it was being sent.
-  if ((await run('message', { text: sent }, e.submitter)) && (drafts.get(id) ?? sent) === sent) { drafts.delete(id); input.value = ''; }
+  if ((await run('message', { text: sent }, e.target.querySelector('button'))) && (drafts.get(id) ?? sent) === sent) { drafts.delete(id); input.value = ''; }
   input.focus();
 }
 
@@ -304,9 +329,10 @@ const EVENTS = {
   given_back: (d) => d.by + ' gave it back to the agent',
   money_message: (d) => `${d.by} sent a message about money after a warning`,
   closed_politely: () => 'Closed politely',
+  handled: (d) => d.by + ' marked it as handled',
   opted_out: (d) => (d.why ? 'Opted out: ' + d.why : 'Customer said STOP'),
 };
-const MEANING = { yes: 'yes', no: 'no', stop: 'stop messages', rto: 'does not want it', want: 'wants it', prepaid: 'pay online', cash: 'pay cash', human: 'wants a person', money: 'asked for money off', question: 'asked a question', dunno: 'not decided', noLandmark: 'no landmark', offtopic: 'something else', wrongPerson: 'wrong number', abuse: 'angry', damaged: 'damaged parcel', callFirst: 'call first', leaveWith: 'leave with a neighbour or guard', paid: 'says it is paid', thanks: 'thanks', stopHint: 'maybe stop' };
+const MEANING = { yes: 'yes', no: 'no', stop: 'stop messages', rto: 'does not want it', want: 'wants it', prepaid: 'pay online', cash: 'pay cash', human: 'wants a person', money: 'asked for money off', askPay: 'online or cash?', alsoAsked: 'also asked for a delivery', question: 'asked a question', dunno: 'not decided', noLandmark: 'no landmark', offtopic: 'something else', wrongPerson: 'wrong number', abuse: 'angry', damaged: 'damaged parcel', callFirst: 'call first', leaveWith: 'leave with a neighbour or guard', paid: 'says it is paid', thanks: 'thanks', stopHint: 'maybe stop' };
 const understood = ({ by, language, date, slot, address, ...flags }) =>
   [date && dayName(date), slot, address && `address (${address.join(', ')})`, ...Object.keys(flags).map((f) => MEANING[f] || f)].filter(Boolean).join(', ') || 'nothing usable';
 const change = (d) => ({

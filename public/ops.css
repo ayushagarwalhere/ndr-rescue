@@ -14,7 +14,8 @@ button.tile[aria-pressed=true]{background:var(--accent-soft);border-color:var(--
 .tile b{display:block;font-size:20px;line-height:1.25;font-variant-numeric:tabular-nums}
 .tile span{font-size:12.5px;color:var(--soft)}
 summary{cursor:pointer;font-weight:600;font-size:14px}
-.report div{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-top:8px;max-height:38vh;overflow:auto}
+.report>div{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-top:8px;max-height:38vh;overflow:auto;display:grid;gap:14px}
+#report{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
 table{border-collapse:collapse;width:100%;font-size:13.5px;align-self:start}
 td,th{text-align:left;padding:5px 6px;border-bottom:1px solid var(--line)}
 td:not(:first-child),th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
@@ -42,12 +43,14 @@ td:not(:first-child),th:not(:first-child){text-align:right;font-variant-numeric:
 .head h2{font-size:16px}
 .head .acts{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .back{display:none}
+.skip{position:absolute;left:-999px}
+.skip:focus{left:12px;top:8px;z-index:2;background:#fff;padding:6px 10px;border-radius:8px}
 .note-line{padding:8px 14px 0;color:var(--warn);font-size:14px}
 .note-line:empty,.talk .error:empty{display:none}
 .talk .error{padding:6px 14px 0;min-height:0}
 .replybox p{padding:12px 14px;color:var(--soft)}
-.reply{display:flex;gap:8px;padding:10px}
-.reply input{flex:1}
+.reply{display:flex;gap:8px;padding:10px;align-items:end}
+.reply textarea{flex:1;resize:vertical;max-height:30vh}
 .side{border-left:1px solid var(--line);overflow-y:auto;padding:12px;display:grid;gap:14px;align-content:start}
 .side h3{font-size:14px;margin-bottom:6px}
 .side>:empty{display:none}
@@ -68,7 +71,19 @@ dialog h2{font-size:18px;margin-bottom:10px}
 .brand{border-top:1px solid var(--line);padding:12px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;align-items:start}
 .brand h3{grid-column:1/-1;font-size:16px}
 .brand button{justify-self:start}
-@media(max-height:800px){.report div{max-height:24vh}}
+@media(min-width:1100px) and (max-width:1500px){ /* the filters stay on one line on a laptop */
+  .filters{flex-wrap:nowrap}
+  .filters>*{font-size:13px;min-width:0}
+  .filters select,.filters input[type=search]{padding:6px;flex:1 1 90px}
+  .filters label{flex:none}
+}
+@media(max-height:800px){
+  .report>div{max-height:24vh}
+  #app{gap:6px;padding:8px 12px}
+  .tile{padding:3px 9px}
+  .tile b{font-size:17px}
+  .row{padding:6px 12px}
+}
 .brand h3 small{font-weight:400;color:var(--soft);margin-left:10px;font-size:12.5px}
 fieldset{border:0;margin:0;padding:0;display:grid;gap:5px}
 legend{font-size:13px;font-weight:600;padding:0;margin-bottom:4px}
@@ -82,7 +97,8 @@ fieldset label:has([type=checkbox]){display:flex;gap:7px;align-items:center;colo
   .filters{flex-wrap:nowrap;overflow-x:auto}
   .filters>*{flex:0 0 auto}
   .filters [name=q]{flex-basis:170px;min-width:0}
-  #view.empty{display:none}
+  body:not(.chatting) #view.empty{display:none}
+  #view.empty{min-height:60dvh;align-content:center;gap:12px;padding:20px;text-align:center}
   .side{border-left:0;border-top:1px solid var(--line)}
   .bubbles{max-height:60dvh}
   .back{display:block}
