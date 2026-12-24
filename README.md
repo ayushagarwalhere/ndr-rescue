@@ -79,6 +79,6 @@ The eval plays each conversation on a fake TMS that follows the sandbox's rules 
 - A landmark counts as right when it contains the expected place, because we now keep "in front of" and "behind".
 - The 2 earlier misses in the harder set were the model counting "parso" as three days ahead. Our own reading of the day now wins when both find one.
 - **Cost:** ₹0.3 to ₹0.5 per rescued shipment. This is mostly one ₹0.15 message divided by the share of test chats that end in a booking. Real customers will answer less often, so the real figure will be higher.
-- **Real sandbox:** 15 of 15 harder conversations, played over HTTP against the real TMS with fresh keys. This was run by hand on an earlier version, and its output is not in the repo.
+- **Real sandbox:** 15 of 15 harder conversations, played over HTTP against the real TMS with fresh keys. Run by hand, output in [results-sandbox.txt](evals/results-sandbox.txt).
 
 Saved output: [results-rules.json](evals/results-rules.json) (rules only). Run one set with `npm run eval -- --file=blind`, and add `--rules` to turn the model off. CI fails if one of the first two sets misses a single conversation, or the last set drops below 18.
