@@ -1,84 +1,156 @@
 # NDR Rescue
 
-An agent that messages customers after a failed delivery, agrees a fix in English, Hinglish, Hindi or Tamil, and writes the result back to Dellivery's transport system (TMS).
+NDR Rescue helps customers resolve failed deliveries by chat and writes confirmed decisions back to Dellivery's transport management system (TMS). It supports English, Hinglish, Hindi, and Tamil.
 
-- **Customer chat:** start one from the home page
-- **Ops console:** `/ops`
-- [Discovery note](docs/discovery.md) · [Architecture](ARCHITECTURE.md) · [Every decision and why](master_plan.md)
+## Live deployment
+
+- **App:** [ndr-rescue-one.vercel.app](https://ndr-rescue-one.vercel.app/)
+- **Operations console:** [ndr-rescue-one.vercel.app/ops](https://ndr-rescue-one.vercel.app/ops)
+- **Health check:** [ndr-rescue-one.vercel.app/api/health](https://ndr-rescue-one.vercel.app/api/health)
+- **Database:** Neon project `nameless-surf-40005725`
+
+The production health endpoint was checked on 2026-12-27 and returned `{"ok":true,"model":true}`. The `model` field reports whether an LLM is configured; it does not guarantee that the provider is available or below its rate limits.
 
 ## What it does
 
-| Need | How |
-|---|---|
-| M1 Discovery | [docs/discovery.md](docs/discovery.md) |
-| M2 TMS client | Retries with backoff, a shared rate budget, newest page first, one idempotency key per decision |
-| M3 Conversation | A different opening for each failure reason, pincode check, landmark, online payment, confirm before writing, one reminder, polite close |
-| M4 Write-back | Re-attempt, address, payment, return and opt-out, each on the shipment's timeline |
-| M5 Console | Live list with customers who are waiting on top, then the chats that need a person, oldest first; filters, timeline, takeover, booking by the desk, results by reason and brand |
-| M6 Safety | Only words from our own lists reach the AI model, masked logs, fixed replies, STOP is final. A plain money promise typed by the desk is not sent; a doubtful one needs a second click. This works on word lists, so it is not complete |
-| G1 Evals | `npm run eval`, with cost per rescued shipment |
-| G2 Brand settings | Tone, languages, what the agent may do alone, and auto-contact, edited in the console |
-| Bonus | Pincode serviceability check, replies in Tamil and Hindi script |
+- Starts customer chats for delivery failures and responds with fixed, localized templates.
+- Collects a delivery date, time slot, address correction, online payment choice, return, or opt-out.
+- Requires confirmation before writing a customer decision to the TMS.
+- Retries TMS writes with idempotency keys and records unfinished work in an outbox.
+- Provides a desk console for searching conversations, reviewing timelines, taking over chats, and making approved updates.
+- Uses an LLM only to classify messages that the rules cannot confidently understand. The model does not write customer-facing replies; rules validate the classification before it can change a decision.
+- Masks customer details in LLM prompts and application logs.
 
-Voice calls are not built.
+Voice calls are not supported. The word-list and masking safeguards reduce risk but are not a complete guarantee.
 
-## Run it
+See [architecture](ARCHITECTURE.md), [discovery](docs/discovery.md), and [project decisions](master_plan.md) for more context.
 
-Needs Node 24. No database is needed locally; it uses an in-process Postgres.
+## Run locally
 
-```bash
+Requires Node.js 24 or newer.
+
+```sh
 npm install
-cp .env.example .env     # add a TMS key and a console password
-npm start                # http://localhost:3000
+cp .env.example .env
+npm start
+```
+
+In PowerShell, use `Copy-Item .env.example .env` instead of `cp`. The local server listens on `http://localhost:3000`. Local development uses PGlite, an in-process Postgres database stored in `.data/`; no local database server is required.
+
+Set `TMS_API_KEY` in `.env` to use the TMS-backed demo and pilot flows. A sandbox key can be created with:
+
+```sh
+curl -X POST https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants \
+  -H 'content-type: application/json' \
+  -d '{"name":"my-tenant"}'
+```
+
+Do not commit `.env` or share its values.
+
+## Production configuration
+
+The app is deployed to Vercel and uses Neon Postgres. The project requires Node.js 24 or newer. [vercel.json](vercel.json) configures the API function, routing, response headers, and Singapore region.
+
+Set production variables in Vercel's project settings:
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Required in production. Use the pooled Postgres connection string from Neon. |
+| `TMS_API_KEY` | TMS credential used for pilot and demo operations. |
+| `OPS_PASSWORD` | Password for the `/ops` console. |
+| `CRON_SECRET` | Bearer token protecting `/api/tick` and the optional TMS webhook. |
+| `TMS_BASE_URL` | TMS API base URL; defaults to the sandbox endpoint in `.env.example`. |
+| `LLM_API_KEY` | Optional model provider key. Without it, the app uses rules only. |
+| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_REASONING` | Optional OpenAI-compatible model endpoint and configuration; see `.env.example`. |
+| `EVAL_HOOKS` | Set to `1` only when the evaluation endpoints are needed; otherwise keep them disabled. |
+| `REMINDER_MINUTES`, `HANDOFF_MINUTES`, `AUTO_CONTACT_HOURS`, `OWNER_HOURS` | Optional conversation and operations timing settings. |
+
+The Neon CLI setup added `neon.ts` and the Neon config/environment dependencies. `DATABASE_URL_UNPOOLED`, when available, is useful for direct database tasks but is not the app's runtime connection.
+
+## Background jobs
+
+The [tick workflow](.github/workflows/tick.yml) runs reminders, NDR polling, and unfinished writes on a 15-minute schedule. It skips the job when the repository variable `APP_URL` is empty.
+
+In GitHub, open **Settings → Secrets and variables → Actions** and configure:
+
+- Repository **variable** `APP_URL`: `https://ndr-rescue-one.vercel.app` (no trailing slash; the workflow appends `/api/tick`).
+- Repository **secret** `CRON_SECRET`: the same value as the production `CRON_SECRET` in Vercel.
+
+The workflow can also be started manually from **Actions → tick → Run workflow**. GitHub scheduled runs can start late, so configure a second pinger such as cron-job.org:
+
+- URL: `https://ndr-rescue-one.vercel.app/api/tick`
+- Method: `GET`
+- Header: `Authorization: Bearer <the same CRON_SECRET>`
+- Schedule: every 15 minutes
+
+Both callers are safe: only one tick runs at a time. Neon can sleep after five quiet minutes, so avoid a five-minute pinger interval if you need to conserve the free plan's monthly compute allowance. Some free pingers stop waiting after 30 seconds, while a busy tick can take longer; check the pinger's status periodically.
+
+For faster first-message delivery, register the optional TMS webhook. Keep the TMS key and cron secret out of source control:
+
+```sh
+curl -X POST https://d2fx6o52qv8n2b.cloudfront.net/v1/webhooks \
+  -H "Authorization: Bearer $TMS_API_KEY" \
+  -H 'content-type: application/json' \
+  -d '{"url":"https://ndr-rescue-one.vercel.app/api/tms/webhook?secret=YOUR_CRON_SECRET"}'
+```
+
+## Evaluation endpoints
+
+The evaluation API is available only when `EVAL_HOOKS=1`. Use a sandbox TMS key:
+
+```text
+POST /api/eval/conversations
+{"awb":"...","tms_api_key":"..."}
+→ {"conversation_id":"...","messages":[{"text":"..."}]}
+
+POST /api/eval/conversations/{id}/messages
+{"text":"..."}
+→ {"messages":[{"text":"..."}]}
+```
+
+Disable the hooks in production when they are not in use.
+
+## Tests and evaluation
+
+Run the test suite with:
+
+```sh
 npm test
-npm run eval -- --rules
 ```
 
-Get a TMS key with `curl -X POST https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants -H 'content-type: application/json' -d '{"name":"me"}'`.
+The tests use an in-process mock TMS and PGlite. CI also runs the suite against Postgres 17. On pushes and pull requests, [.github/workflows/test.yml](.github/workflows/test.yml) runs the tests and the rules-only evaluation on Node.js 24.
 
-## Deploy
+### Validation performed on 2026-12-27
 
-1. Create a Postgres database (Neon's free plan is enough) and copy its connection string.
-2. Import this repo in Vercel. Set `DATABASE_URL` and the variables in [.env.example](.env.example). `LLM_API_KEY` is a free key from [console.groq.com](https://console.groq.com). Without it the app still runs, but on rules alone it misses most returns and payment requests in unusual words.
-3. In the GitHub repo, set the variable `APP_URL` to the live address and the secret `CRON_SECRET` to the same value as in Vercel. [tick.yml](.github/workflows/tick.yml) then runs the background work every 15 minutes. GitHub can start these runs late, so also point a free pinger such as cron-job.org at `https://YOUR-APP/api/tick` with the header `Authorization: Bearer YOUR_CRON_SECRET`. Two callers are safe: only one run works at a time. Two things to know about free plans:
-   - Neon gives 100 compute hours a month and sleeps after 5 quiet minutes. Set the pinger to every 15 minutes too. Every 5 minutes would keep the database awake and use up the month in about 17 days.
-   - cron-job.org stops waiting after 30 seconds and counts that as a failure, and too many failures in a row can switch the job off. A busy run takes longer than that, so look at the job now and then.
+| Check | Result |
+|---|---:|
+| `npm test` | **121 passed, 0 failed** |
+| Focused parser and outbox regression tests (`node --test --test-isolation=none test/parse.test.js test/agent.test.js`) | **52 passed, 0 failed** |
+| Rules-only sample set | **300/300** |
+| Rules-only hard set ([hard.jsonl](evals/hard.jsonl)) | **44/44** |
+| Rules-only blind set ([blind.jsonl](evals/blind.jsonl)) | **24/24** |
+| `git diff --check` | **Passed** |
 
-   Without `APP_URL` the GitHub job does nothing.
-4. Optional, for faster first messages: register the webhook.
-   ```bash
-   curl -X POST https://d2fx6o52qv8n2b.cloudfront.net/v1/webhooks -H "Authorization: Bearer $TMS_API_KEY" \
-     -H 'content-type: application/json' -d '{"url":"https://YOUR-APP/api/tms/webhook?secret=YOUR_CRON_SECRET"}'
-   ```
-5. Check: `/api/health` returns `{"ok":true,"model":true}` (`model` is false if the AI key is missing), a demo chat books a day, and `/ops` shows it.
+The full rules-only results are saved in [evals/results-rules.json](evals/results-rules.json). Re-run them with:
 
-## Test endpoints
-
-Turned on by `EVAL_HOOKS=1`.
-
-```
-POST /api/eval/conversations                 {"awb", "tms_api_key"}  → {"conversation_id", "messages": [{"text"}]}
-POST /api/eval/conversations/{id}/messages   {"text"}                → {"messages": [{"text"}]}
+```sh
+node --env-file-if-exists=.env evals/run.js --rules --save=rules
 ```
 
-## Results
+Run just the blind set with:
 
-The eval plays each conversation on a fake TMS that follows the sandbox's rules and loses some replies. A conversation passes only if the shipment ends up right, nothing was written before the customer was asked, every message got a reply, and the reply was in the customer's script.
+```sh
+node --env-file-if-exists=.env evals/run.js --rules --file=blind
+```
 
-| Set | First run, rules only | Now, rules only | With the AI model, on an earlier version |
-|---|---|---|---|
-| 300 sample conversations | 297 | 300 | never run |
-| 44 harder ones ([hard.jsonl](evals/hard.jsonl)) | 38 | 44 | 42 |
-| 24 written after the code ([blind.jsonl](evals/blind.jsonl)) | **15** | 24 | 24 |
+An LLM-enabled evaluation was also attempted against the current code, but the provider returned HTTP 429 rate-limit responses. Those mixed fallback/model scores are not a clean LLM benchmark and are not reported as such. Re-run without `--rules` when the provider quota is available; evaluation calls may use the configured model API key.
 
-- **What to expect on new messages with the model off: about 8 in 10.** In the last review, 143 of 174 chats we had never seen ended right (82%). The first two rows of the table are sets we have fixed bugs with, so they show that nothing broke, not how good the agent is.
-- The first-run score on the 24 was 15 (63%). Those were written to be hard for rules.
-- The first runs used an easier check than today's.
-- **The model column is not from today's code.** An LLM-enabled run on this revision was attempted, but Groq returned HTTP 429s during evaluation, so it is not a clean model score; rerun when the limit is available. The earlier model run asked the model in 9 of the 24 blind conversations.
-- The latest rules-only run scores 24/24 on the blind set, including unusual return and prepaid requests.
-- A landmark counts as right when it contains the expected place, because we now keep "in front of" and "behind".
-- The 2 earlier misses in the harder set were the model counting "parso" as three days ahead. Our own reading of the day now wins when both find one.
-- **Cost:** ₹0.3 to ₹0.5 per rescued shipment. This is mostly one ₹0.15 message divided by the share of test chats that end in a booking. Real customers will answer less often, so the real figure will be higher.
-- **Real sandbox:** 15 of 15 harder conversations, played over HTTP against the real TMS with fresh keys. Run by hand, output in [results-sandbox.txt](evals/results-sandbox.txt).
+The evaluation harness plays conversations against a fake TMS that can lose replies. It checks the final shipment state, confirmation before writes, replies, and language/script. These scripted sets are regression checks, not a guarantee of production accuracy. An earlier review reported 143 correct outcomes out of 174 unseen chats (82%); real-world performance can vary.
 
-Saved output: [results-rules.json](evals/results-rules.json) (rules only). Run one set with `npm run eval -- --file=blind`, and add `--rules` to turn the model off. CI fails if one of the first two sets misses a single conversation, or the last set drops below 18.
+## Results and limitations
+
+- The latest rules-only benchmark passes all three included sets, including the blind cases for unusual return and prepaid requests.
+- Historical model results (42/44 hard and 24/24 blind) came from an earlier version and should not be compared directly with the current code.
+- Historical sandbox estimates were ₹0.30–₹0.50 per rescued shipment; actual costs depend on TMS usage, customer response rates, and model usage.
+- A configured LLM may still be unavailable or rate-limited. In that case the app falls back to its rules.
+- Money-related requests are not automatically promised or approved. Some cases require desk review.
