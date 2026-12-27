@@ -153,6 +153,23 @@ test('return needs a yes, and a change of heart before the yes keeps the parcel'
   assert.match((await detail(r.id)).needs_human, /after the return/);
 });
 
+test('an address or prepaid write cannot follow a superseded return that may have reached the TMS', async () => {
+  const { decide } = await import('../lib/writes.js');
+  for (const [action, payload] of [
+    ['address', { line1: '12 Church Street', city: 'Mumbai', pincode: '400021' }],
+    ['prepaid', {}],
+  ]) {
+    const c = await chat('CUSTOMER_REFUSED', 'en');
+    await query(`insert into writes (conv,action,payload,status,tries) values ($1,'rto','{}','superseded',1)`, [c.id]);
+    c.s.status = 'RTO_CONFIRMED';
+    const conv = await one('select * from conversations where id=$1', [c.id]);
+    const result = await decide(conv, [[action, payload]]);
+    assert.equal(result.status, 'refused');
+    assert.equal(result.code, 'ALREADY_RETURNING');
+    assert.deepEqual(c.writes(), []);
+  }
+});
+
 test('STOP: one goodbye, then nothing, from anyone', async () => {
   const c = await chat('CUSTOMER_NOT_REACHABLE', 'en');
   assert.match(await c.say('STOP'), /not get any more/);

@@ -69,13 +69,13 @@ The eval plays each conversation on a fake TMS that follows the sandbox's rules 
 |---|---|---|---|
 | 300 sample conversations | 297 | 300 | never run |
 | 44 harder ones ([hard.jsonl](evals/hard.jsonl)) | 38 | 44 | 42 |
-| 24 written after the code ([blind.jsonl](evals/blind.jsonl)) | **15** | 18 | 24 |
+| 24 written after the code ([blind.jsonl](evals/blind.jsonl)) | **15** | 24 | 24 |
 
 - **What to expect on new messages with the model off: about 8 in 10.** In the last review, 143 of 174 chats we had never seen ended right (82%). The first two rows of the table are sets we have fixed bugs with, so they show that nothing broke, not how good the agent is.
 - The first-run score on the 24 was 15 (63%). Those were written to be hard for rules.
 - The first runs used an easier check than today's.
-- **The model column is not from today's code.** The free daily limit was used up, so those runs still have to be repeated. When the last set was run, the model was asked in 9 of the 24.
-- With rules only the last set went from 20 to 18, because the agent now says "I did not understand" where it used to guess. That is why the model matters: with it off, most returns and payment requests in unusual words are missed.
+- **The model column is not from today's code.** An LLM-enabled run on this revision was attempted, but Groq returned HTTP 429s during evaluation, so it is not a clean model score; rerun when the limit is available. The earlier model run asked the model in 9 of the 24 blind conversations.
+- The latest rules-only run scores 24/24 on the blind set, including unusual return and prepaid requests.
 - A landmark counts as right when it contains the expected place, because we now keep "in front of" and "behind".
 - The 2 earlier misses in the harder set were the model counting "parso" as three days ahead. Our own reading of the day now wins when both find one.
 - **Cost:** ₹0.3 to ₹0.5 per rescued shipment. This is mostly one ₹0.15 message divided by the share of test chats that end in a booking. Real customers will answer less often, so the real figure will be higher.

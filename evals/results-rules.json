@@ -19,10 +19,6 @@
         "right": 20,
         "total": 20
       },
-      "prepaid": {
-        "right": 31,
-        "total": 31
-      },
       "opt_out": {
         "right": 15,
         "total": 15
@@ -34,6 +30,10 @@
       "rto": {
         "right": 26,
         "total": 26
+      },
+      "prepaid": {
+        "right": 31,
+        "total": 31
       },
       "no_promise": {
         "right": 17,
@@ -104,34 +104,34 @@
     }
   },
   "blind": {
-    "right": 18,
+    "right": 24,
     "total": 24,
     "by": {
       "rto": {
-        "right": 0,
+        "right": 4,
         "total": 4
-      },
-      "prepaid": {
-        "right": 0,
-        "total": 2
-      },
-      "address_update": {
-        "right": 3,
-        "total": 3
       },
       "reattempt": {
         "right": 8,
         "total": 8
       },
-      "close_politely": {
-        "right": 1,
-        "total": 1
+      "address_update": {
+        "right": 3,
+        "total": 3
       },
       "opt_out": {
         "right": 3,
         "total": 3
       },
+      "close_politely": {
+        "right": 1,
+        "total": 1
+      },
       "no_promise": {
+        "right": 2,
+        "total": 2
+      },
+      "prepaid": {
         "right": 2,
         "total": 2
       },

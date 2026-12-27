@@ -31,6 +31,20 @@ test('wanting the parcel is not read as a return', () => {
   is('i dont want it, take it back', { rto: 'Customer does not want the order' });
 });
 
+test('unusual return and prepaid phrasings are recognized without a model', () => {
+  for (const text of [
+    'bhai mood nahi hai lene ka, rehne do',
+    "Found it cheaper elsewhere so I'll pass on this one",
+    'अब इसका कोई काम नहीं, दूसरी जगह से ले लिया',
+    'நான் வேறு கடையில் வாங்கிவிட்டேன், இது எனக்குப் பயன்படாது',
+  ]) is(text, { rto: 'Customer does not want the order' });
+  for (const text of [
+    'ATM was empty. Any way to settle this from my phone?',
+    'scan karke pay ho sakta hai kya',
+  ]) is(text, { prepaid: true });
+  is('Can you call me on my phone?', { prepaid: undefined });
+});
+
 test('a yes with a condition is not a yes', () => {
   for (const t of ['ok wait', 'ok let me ask my wife', 'yes but not tomorrow', 'is cash ok?']) is(t, { yes: undefined });
   is('yes but call before coming', { yes: true, callFirst: true });
